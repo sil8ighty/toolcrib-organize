@@ -1,0 +1,136 @@
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import { DesignMode } from './DesignMode.tsx'
+import { DrawerMode } from './DrawerMode.tsx'
+import { Drawers } from './Drawers.tsx'
+import type { Core } from './engine/core.ts'
+import { Icon } from './fields.tsx'
+import { lettering } from './logo.ts'
+import { Callout, download, type Dim } from './shared.tsx'
+import { design, fmt, fromSet, history, made, seriesNamed, type DesignKind, type Kind, type Placed, type Project, type Shelf, type Unit } from './state.ts'
+import { Viewport, type ViewOptions } from './viewport.ts'
+
+const KEY = 'toolcrib-organizer'
+const kinds: [Kind, string][] = [['drawer', 'Drawers'], ['bin', 'Bin'], ['socket', 'Sockets'], ['wrench', 'Wrenches'], ['collet', 'Collets'], ['cutter', 'Cutters']]
+
+function start(core: Core): Project {
+  const { bin, rack, drawer } = core.defaults(), sets = core.tools(), of = (id: string) => sets.find(s => s.id === id)!
+  const fresh: Project = {
+    kind: 'drawer', editing: null, drawer, items: [], drawers: [{ id: '1', name: 'Drawer 1', drawer, items: [] }], at: '1', unit: 'mm', printer: [256, 256, 256], bin: { ...bin, nx: 3, ny: 2, cols: [1, 1, 1], labels: ['M4', 'M5', 'M6'] },
+    socket: { ...fromSet(of('wright-q38std-metric'), rack), lines: 2, step: 0 },
+    wrench: { ...fromSet(of('wright-comb-metric'), rack), gap: 5 }, collet: { ...fromSet(of('er20-metric'), rack), lines: 2, gap: 5 },
+    cutter: { ...fromSet(of('mill-carbide-inch'), rack), seat: 20, by_group: true },
+  }
+  fresh.wrench.sizes = fresh.wrench.sizes.filter(r => +r.size >= 8 && +r.size <= 19)
+  // A few groups, to show how quantities work.
+  const some: Record<string, number> = { '1/4': 8, '3/8': 6, '1/2': 5 }
+  fresh.cutter.sizes = fresh.cutter.sizes.filter(r => some[r.size]).map(r => ({ ...r, qty: some[r.size] }))
+  try { return open(core, localStorage.getItem(KEY) ?? '', fresh) } catch { return fresh }
+}
+
+/** Reads a saved project, filling anything missing and refusing nonsense. */
+function open(core: Core, text: string, base: Project): Project {
+  let f; try { f = JSON.parse(text) } catch { throw new Error('That is not an Organizer file') }
+  if (f?.app !== 'toolcrib-organizer' || !f.project) throw new Error('That is not an Organizer file')
+  const q = f.project, merge = <T extends { base: object }>(a: T, b?: Partial<T>): T => ({ ...a, ...b, base: { ...a.base, ...b?.base } })
+  const damaged = new Error('That file is damaged'), fresh = core.defaults()
+  const p: Project = { ...base, items: [], editing: null, ...q, bin: merge(base.bin, q.bin), socket: merge(base.socket, q.socket), wrench: merge(base.wrench, q.wrench), collet: merge(base.collet, q.collet), cutter: merge({ ...base.cutter, ...(q.cutter ? { by_group: false } : {}) }, q.cutter), drawer: { ...base.drawer, ...q.drawer } }
+  // Collets are labeled by grip size now, so an old list of series starts over.
+  if (Array.isArray(p.collet.sizes) && seriesNamed(p.collet)) { const s = core.tools().find(s => s.id === 'er20-metric')!; p.collet = fromSet(s, p.collet) }
+  if (!kinds.some(k => k[0] === p.kind) || !['mm', 'in'].includes(p.unit) || p.printer?.length !== 3 || !p.printer.every(v => v >= 50 && v <= 2000) || !Array.isArray(p.items)) throw damaged
+  // Every design must at least be readable by the core. A design problem is fine.
+  const readable = (o: ReturnType<typeof made>) => { if (typeof o === 'string' && /invalid type|missing field|expected|unknown/.test(o)) throw damaged }
+  for (const [k] of kinds) if (k !== 'drawer') readable(made(core, design({ ...p, kind: k, editing: null }, k as DesignKind)))
+  const checked = (list: Placed[]) => { const ids = new Set<string>(); return list.map((i: Placed) => {
+    if (typeof i?.id !== 'string' || ids.has(i.id) || ![i.x, i.y].every(Number.isFinite) || ![0, 1, 2, 3].includes(i.turn) || (i.name !== undefined && typeof i.name !== 'string') || !i.design) throw damaged
+    ids.add(i.id); readable(made(core, i.design))
+    // Older files don't have the newest settings.
+    const design = (i.design.kind === 'bin' ? merge(fresh.bin, i.design) : merge(fresh.rack, i.design)) as Placed['design']
+    return { id: i.id, design, x: i.x, y: i.y, turn: i.turn, ...(i.name ? { name: i.name.slice(0, 60) } : {}) }
+  }) }
+  const sound = (d: Project['drawer']) => { try { core.plan(d, []) } catch { throw damaged } return d }
+  p.items = checked(p.items); sound(p.drawer)
+  // Older files have one drawer and no list of them.
+  if (!Array.isArray(q.drawers)) { p.drawers = [{ id: '1', name: 'Drawer 1', drawer: p.drawer, items: p.items }]; p.at = '1' }
+  else {
+    const seen = new Set<string>()
+    p.drawers = q.drawers.map((s: Shelf) => {
+      if (typeof s?.id !== 'string' || seen.has(s.id) || typeof s.name !== 'string' || !Array.isArray(s.items)) throw damaged
+      seen.add(s.id)
+      return { id: s.id, name: s.name.slice(0, 60), drawer: sound({ ...fresh.drawer, ...s.drawer }), items: checked(s.items) }
+    })
+    if (!seen.has(p.at)) throw damaged
+  }
+  if (p.kind === 'drawer' || p.items.find(i => i.id === p.editing)?.design.kind !== p.kind) p.editing = null
+  return p
+}
+
+/** The open drawer is already in the project, so the list needn't hold it twice. */
+const save = (p: Project) => JSON.stringify({ app: 'toolcrib-organizer', version: 3, project: { ...p, drawers: p.drawers.map(s => s.id === p.at ? { ...s, items: [] } : s) } })
+
+export function App({ core }: { core: Core }) {
+  const [h, act] = useReducer(history, undefined, () => ({ past: [], now: start(core), next: [], tag: '', at: 0 })), p = h.now
+  const set = useCallback((next: Project, tag = '') => act({ do: 'set', next, tag }), [])
+  const sets = useMemo(() => core.tools(), [core])
+  const read = useCallback((t: string, u: Unit) => { try { return core.length(t, u) } catch { return null } }, [core])
+  const show = useCallback((v: number) => fmt(v, p.unit, p.unit === 'in' ? 3 : 1), [p.unit])
+  const [dark, setDark] = useState(() => (localStorage.getItem(KEY + '-theme') ?? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')) === 'dark')
+  const [opts, setOpts] = useState<ViewOptions>({ tools: true, edges: true, section: false, sizes: true })
+  const [menu, setMenu] = useState(false), [message, setMessage] = useState('')
+  useEffect(() => { const t = setTimeout(() => localStorage.setItem(KEY, save(p)), 300); return () => clearTimeout(t) }, [p])
+
+  const host = useRef<HTMLDivElement>(null), tags = [0, 1, 2, 3, 4, 5].map(() => useRef<HTMLSpanElement>(null)), [view, setView] = useState<Viewport | null>(null)
+  useEffect(() => { setView(new Viewport(host.current!, tags.map(t => t.current!))) }, []) // eslint-disable-line
+  useEffect(() => { document.documentElement.dataset.theme = dark ? 'dark' : 'light'; localStorage.setItem(KEY + '-theme', dark ? 'dark' : 'light'); view?.theme(dark) }, [dark, view])
+  useEffect(() => { view?.set(opts) }, [opts, view])
+  const [dims, setDims] = useState<Dim[]>([]), onDim = useRef<(which: number, mm: number) => void>(() => {})
+  useEffect(() => { view?.label(tags.map((_, i) => !!dims[i])) }, [view, dims]) // eslint-disable-line
+
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const typing = /^(INPUT|SELECT|TEXTAREA)$/.test((e.target as HTMLElement).tagName) && (e.target as HTMLInputElement).type !== 'checkbox', mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase()
+      if (k === 'escape') setMenu(false)
+      if (mod && k === 's') { e.preventDefault(); download('organizer.toolcrib.json', save(p), 'application/json') }
+      if (typing) return
+      if (mod && k === 'z') { e.preventDefault(); act({ do: e.shiftKey ? 'redo' : 'undo' }) }
+      else if (mod && k === 'y') { e.preventDefault(); act({ do: 'redo' }) }
+      else if (!mod && k === 'f') view?.look('keep')
+      else if (!mod && k === '1') view?.look('iso')
+      else if (!mod && k === '2') view?.look('top')
+      else if (!mod && k === '3') view?.look('front')
+    }
+    addEventListener('keydown', key); return () => removeEventListener('keydown', key)
+  }, [p, view])
+
+  const load = async (f?: File) => { if (f) try { set(open(core, await f.text(), p)); setMessage('') } catch (e) { setMessage((e as Error).message) } }
+  const land = useRef<string | null>(null)
+  const mode = { core, p, set, view, read, show, menu, setMenu, message, setMessage, setDims, onDim, land }
+
+  return <div className={p.kind === 'drawer' ? 'app shelves' : 'app'}>
+    <header>
+      <span className="logo" role="img" aria-label="ToolCrib Organizer"><svg height="15" viewBox="-4 -5 590 103" dangerouslySetInnerHTML={{ __html: lettering }} /><span>ORGANIZER</span></span>
+      <nav aria-label="What to design">{kinds.map(([k, n]) => <button type="button" key={k} title={n} aria-label={n} aria-current={p.kind === k ? 'page' : undefined} onClick={() => { set({ ...p, kind: k, editing: null }); setMessage('') }}><Icon n={k} s={17} /><span>{n}</span></button>)}</nav>
+      <div className="acts">
+        <button type="button" className="ib" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!h.past.length} onClick={() => act({ do: 'undo' })}><Icon n="undo" /></button>
+        <button type="button" className="ib" aria-label="Redo" title="Redo (Ctrl+Y)" disabled={!h.next.length} onClick={() => act({ do: 'redo' })}><Icon n="redo" /></button>
+        <label className="ib" title="Open a saved project"><input className="vh" type="file" aria-label="Open a saved project" accept=".json,application/json" onChange={e => { void load(e.target.files?.[0]); e.target.value = '' }} /><Icon n="open" /></label>
+        <button type="button" className="ib" aria-label="Save project file" title="Save project file (Ctrl+S)" onClick={() => download('organizer.toolcrib.json', save(p), 'application/json')}><Icon n="save" /></button>
+        <button type="button" className="ib" aria-label={dark ? 'Use light theme' : 'Use dark theme'} title={dark ? 'Light theme' : 'Dark theme'} onClick={() => setDark(!dark)}><Icon n="theme" /></button>
+        <div className="seg" role="group" aria-label="Units">{(['mm', 'in'] as const).map(u => <button type="button" key={u} aria-pressed={p.unit === u} onClick={() => set({ ...p, unit: u })}>{u}</button>)}</div>
+        <button type="button" className="btn p" aria-haspopup="dialog" aria-expanded={menu} onClick={() => setMenu(!menu)}><Icon n="export" s={16} />Export</button>
+      </div>
+    </header>
+
+    <main className="view" aria-label="3D view"><div ref={host} className="gl" />{tags.map((t, i) => <Callout key={i} el={t} k={i} dim={dims[i]} unit={p.unit} read={read} show={show} set={mm => onDim.current(i, mm)} />)}</main>
+    {p.kind === 'drawer' ? <><DrawerMode key={p.at} {...mode} /><Drawers core={core} p={p} set={q => { set(q); setMessage('') }} /></> : <DesignMode {...mode} sets={sets} />}
+
+    <div className="pill" role="toolbar" aria-label="View">
+      <button type="button" className="ib" aria-label="Fit to view" title="Fit to view (F)" onClick={() => view?.look('keep')}><Icon n="fit" /></button>
+      <button type="button" className="ib txt" title="3D view (1)" onClick={() => view?.look('iso')}>3D</button>
+      <button type="button" className="ib txt" title="Top view (2)" onClick={() => view?.look('top')}>Top</button>
+      <button type="button" className="ib txt" title="Front view (3)" onClick={() => view?.look('front')}>Front</button>
+      {([['tools', 'Show tools', 'tools'], ['section', 'Cut in half', 'section'], ['edges', 'Edges', 'edges'], ['sizes', 'Sizes', 'measure']] as const).map(([k, n, i]) =>
+        (k !== 'tools' || p.kind !== 'bin') && <button type="button" key={k} className="ib" aria-pressed={opts[k]} aria-label={n} title={n} onClick={() => setOpts({ ...opts, [k]: !opts[k] })}><Icon n={i} /></button>)}
+    </div>
+
+  </div>
+}

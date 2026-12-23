@@ -1,0 +1,105 @@
+// Mirrors core/src/recipe.rs, bin.rs and tools.rs.
+export type P2 = [number, number]
+export type P3 = [number, number, number]
+export type Seg = { line: P2 } | { arc: [P2, P2] }
+export interface Loop { start: P2; segs: Seg[] }
+export interface Section { w: number; d: number; r: number; z: number }
+export type Axis = 'x' | 'y' | 'z'
+export type Node =
+  | { op: 'stack'; x: number; y: number; secs: Section[] }
+  | { op: 'pocket'; x: number; y: number; z: number; w: number; d: number; h: number; r: number; rb: number }
+  | { op: 'cone'; x: number; y: number; z: number; r1: number; r2: number; h: number }
+  | { op: 'prism'; axis: Axis; at: number; h: number; loops: Loop[] }
+  | { op: 'turn'; x: number; y: number; outline: Loop }
+  | { op: 'flare'; x: number; y: number; z: number; w: number; d: number; r: number; e: number }
+  | { op: 'fuse'; items: Node[] }
+  | { op: 'cut'; base: Node; tools: Node[] }
+  | { op: 'common'; a: Node; b: Node }
+  | { op: 'at'; item: Node; at: P3[] }
+  | { op: 'place'; item: Node; m: number[] }
+
+export type Role = 'print' | 'rim' | 'label' | 'divider' | 'lid'
+export interface Part { name: string; role: Role; count: number; copies: P3[]; node: Node; color?: string }
+export interface Reference { name: string; row: number; node: Node }
+export interface Note { level: 'warn' | 'info'; text: string; rows?: number[] }
+export type Source = 'measured' | 'published' | 'between' | 'held' | 'estimated'
+export interface Cell { v: number; s: Source }
+export interface ResolvedRow { size: string; label: string; nominal: number; dims: Record<string, Cell> }
+export interface Output { parts: Part[]; refs: Reference[]; rows: ResolvedRow[]; size: P3; reach: Rect; top: number; swap: number | null; rim: number | null; notes: Note[] }
+/** Left, front, right, back. */
+export type Rect = [number, number, number, number]
+
+/** The top few millimetres in a color of their own. */
+export interface Rim { rim_on: boolean; rim_color: string; rim_h: number }
+export interface Base {
+  kind: 'grid' | 'flat'; pitch: number; clearance: number; half: boolean; light: boolean
+  magnets: boolean; magnet_d: number; magnet_h: number; screws: boolean; screw_d: number
+  /** How far the body reaches past its cells: left, front, right, back. */
+  over: Rect
+}
+export interface Bin extends Rim {
+  base: Base; nx: number; ny: number; width: number; depth: number; units: number; custom_height: boolean; height: number
+  wall: number; floor: number; corner: number; fillet: number; lip: 'stack' | 'none'
+  cols: number[]; rows: number[]; divider: number; divider_drop: number; removable: boolean; divider_fit: number
+  scoop: boolean; scoop_r: number; scoop_flush: boolean; slope: number
+  tab: 'none' | 'full' | 'left' | 'center' | 'right'; tab_depth: number; tab_width: number; tab_angle: number
+  labels: string[]; label_style: Label; label_size: number
+  cutouts: [boolean, boolean, boolean, boolean]; cutout_width: number; cutout_depth: number
+  vents: boolean; vent_size: number; lid: 'none' | 'flat' | 'stack'; lid_fit: number; edge: EdgeStyle; edge_size: number
+}
+export type EdgeStyle = 'sharp' | 'chamfer' | 'round'
+/** 'top' is raised in a second color, 'inlay' is flush in a second color. */
+export type Label = 'raised' | 'top' | 'inlay' | 'engraved' | 'none'
+export interface Drawer {
+  width: number; depth: number; height: number; corner: number; gap: number; above: number
+  grid: boolean; style: 'open' | 'floor' | 'magnets'; pitch: number; half: boolean; cols: number; rows: number
+  align_x: 'left' | 'center' | 'right'; align_y: 'front' | 'center' | 'back'; fill: boolean
+  magnet_d: number; magnet_h: number; screws: boolean
+}
+/** An organizer as the drawer rules see it. x and y are its front left corner. */
+export interface Block {
+  id: string; name: string; w: number; d: number; top: number; reach: Rect; grid: boolean; half: boolean
+  /** A bin, whose size can change to suit its neighbours. */
+  soft: boolean
+  pitch: number; clearance: number; over: Rect; x: number; y: number; turn: number
+}
+export interface Spot { x: number; y: number; turn: number; free: boolean }
+/** An outline in the drawer: left, front, right, back. */
+export interface Moved { id: string; at: Rect }
+/** The moved organizer first, then every other one that changes. */
+export interface Arranged { moved: Moved[]; ok: boolean }
+/** Whole cells under an outline, and how far it reaches past them in the drawer. */
+export interface Fit { cells: P2; over: Rect }
+export type Four = [boolean, boolean, boolean, boolean]
+export interface Stretch { id: string; to: Rect; sides: [boolean, boolean, boolean, boolean]; link: boolean; step: number }
+export interface NewBin { w: number; d: number; x: number; y: number }
+export interface Piece { parts: Part[]; size: P3; at: { x: number; y: number; turn: number }[] }
+export interface Plan {
+  cols: number[]; rows: number[]; origin: P2; plate: Rect | null; floor: number; used: number
+  troubles: { id: string; level: 'warn' | 'info'; text: string }[]; notes: Note[]; strips: Rect[]; empty: number
+}
+export interface Pin { v: number; published?: boolean }
+export interface Row { size: string; label?: string | null; pins: Record<string, Pin>; /** How many, for cutters. */ qty?: number }
+export interface Rack extends Rim {
+  base: Base; system: 'mm' | 'in'; sizes: Row[]; lines: number; small_first: boolean
+  fit: number; gap: number; seat: number; step: number; hex: 'up' | 'down'; points: number; drive: number
+  hold_magnet: boolean; label_style: Label; label_size: number; label_turn: 'auto' | 'across' | 'along'
+  edge: EdgeStyle; edge_size: number
+  lean: 'none' | 'all' | 'long'; lean_deg: number; lean_over: number; lean_fit: number
+  /** Which collets these are, such as ER20. */
+  series: string
+  hold: 'lay' | 'case' | 'stand'; cutter: Cutter; sunk: number; tip_up: boolean; finger: number; title: string
+  /** Cutters: a row for each group, the most in one row, and a label on every one. */
+  by_group: boolean; wrap: number; label_each: boolean
+}
+export type Cutter = 'mill' | 'ball' | 'chamfer' | 'drill'
+export type Design = ({ kind: 'bin' } & Bin) | ({ kind: 'socket' | 'wrench' | 'collet' | 'cutter' } & Rack)
+
+export interface ToolSet {
+  id: string; kind: 'socket' | 'wrench' | 'collet' | 'cutter'; name: string; maker: string; series?: string; cutter?: Cutter; points: number; drive: number
+  system: 'mm' | 'in'; source: string; read: string
+  rows: { size: string; pn: string; dims: Record<string, number>; printed: Record<string, string> }[]
+}
+
+export interface MeshData { positions: Float32Array; normals: Float32Array; indices: Uint32Array }
+export interface Shown { name: string; role: Role | 'tool' | 'plate'; count: number; copies?: P3[]; row?: number; mesh: MeshData; edges?: Float32Array; volume: number; color?: string }

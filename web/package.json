@@ -1,0 +1,28 @@
+{
+  "name": "toolcrib-organizer",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "scripts": {
+    "core": "cargo build --manifest-path ../core/Cargo.toml --release --target wasm32-unknown-unknown && node scripts/copy-core.mjs",
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "check": "tsc --noEmit && sh scripts/check-all.sh"
+  },
+  "dependencies": {
+    "fflate": "0.8.4",
+    "manifold-3d": "4.0.0",
+    "occt-wasm": "5.28.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "three": "0.188.0"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@types/three": "0.188.0",
+    "typescript": "7.1.2",
+    "vite": "8.4.5"
+  }
+}

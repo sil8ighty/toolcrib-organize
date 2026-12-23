@@ -1,0 +1,7 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "organizer", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev", "--prefix", "web"], "port": 5178 },
+    { "name": "organizer-built", "runtimeExecutable": "npm", "runtimeArgs": ["exec", "--prefix", "web", "--", "vite", "preview", "web"], "port": 5179 }
+  ]
+}
