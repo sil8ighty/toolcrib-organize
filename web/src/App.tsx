@@ -4,18 +4,20 @@ import { DrawerMode } from './DrawerMode.tsx'
 import { Drawers } from './Drawers.tsx'
 import type { Core } from './engine/core.ts'
 import { Icon } from './fields.tsx'
+import { FoamMode } from './foam/FoamMode.tsx'
+import { packPics, unpackPics } from './foam/pics.ts'
 import { lettering } from './logo.ts'
 import { Callout, download, type Dim } from './shared.tsx'
 import { design, fmt, fromSet, history, made, seriesNamed, type DesignKind, type Kind, type Placed, type Project, type Shelf, type Unit } from './state.ts'
 import { Viewport, type ViewOptions } from './viewport.ts'
 
 const KEY = 'toolcrib-organizer'
-const kinds: [Kind, string][] = [['drawer', 'Drawers'], ['bin', 'Bin'], ['socket', 'Sockets'], ['wrench', 'Wrenches'], ['collet', 'Collets'], ['cutter', 'Cutters']]
+const kinds: [Kind, string][] = [['drawer', 'Drawers'], ['bin', 'Bin'], ['socket', 'Sockets'], ['wrench', 'Wrenches'], ['collet', 'Collets'], ['cutter', 'Cutters'], ['foam', 'Foam']]
 
 function start(core: Core): Project {
-  const { bin, rack, drawer } = core.defaults(), sets = core.tools(), of = (id: string) => sets.find(s => s.id === id)!
+  const { bin, rack: plain, drawer, foam } = core.defaults(), rack = { ...plain, base: { ...plain.base, kind: 'grid' as const } }, sets = core.tools(), of = (id: string) => sets.find(s => s.id === id)!
   const fresh: Project = {
-    kind: 'drawer', editing: null, drawer, items: [], drawers: [{ id: '1', name: 'Drawer 1', drawer, items: [] }], at: '1', unit: 'mm', printer: [256, 256, 256], bin: { ...bin, nx: 3, ny: 2, cols: [1, 1, 1], labels: ['M4', 'M5', 'M6'] },
+    kind: 'drawer', editing: null, foam, drawer, items: [], drawers: [{ id: '1', name: 'Drawer 1', drawer, items: [] }], at: '1', unit: 'mm', printer: [256, 256, 256], bin: { ...bin, nx: 3, ny: 2, cols: [1, 1, 1], labels: ['M4', 'M5', 'M6'] },
     socket: { ...fromSet(of('wright-q38std-metric'), rack), lines: 2, step: 0 },
     wrench: { ...fromSet(of('wright-comb-metric'), rack), gap: 5 }, collet: { ...fromSet(of('er20-metric'), rack), lines: 2, gap: 5 },
     cutter: { ...fromSet(of('mill-carbide-inch'), rack), seat: 20, by_group: true },
@@ -24,7 +26,11 @@ function start(core: Core): Project {
   // A few groups, to show how quantities work.
   const some: Record<string, number> = { '1/4': 8, '3/8': 6, '1/2': 5 }
   fresh.cutter.sizes = fresh.cutter.sizes.filter(r => some[r.size]).map(r => ({ ...r, qty: some[r.size] }))
-  try { return open(core, localStorage.getItem(KEY) ?? '', fresh) } catch { return fresh }
+  try {
+    const text = localStorage.getItem(KEY) ?? '', p = open(core, text, fresh), feet = <T extends Project['socket']>(r: T): T => ({ ...r, base: { ...r.base, kind: 'grid' } })
+    // Holders used to start out flat, so the ones left on the tabs get feet once. Those in drawers stay as they are.
+    return JSON.parse(text).version >= 4 ? p : { ...p, socket: feet(p.socket), wrench: feet(p.wrench), collet: feet(p.collet), cutter: feet(p.cutter) }
+  } catch { return fresh }
 }
 
 /** Reads a saved project, filling anything missing and refusing nonsense. */
@@ -33,13 +39,13 @@ function open(core: Core, text: string, base: Project): Project {
   if (f?.app !== 'toolcrib-organizer' || !f.project) throw new Error('That is not an Organizer file')
   const q = f.project, merge = <T extends { base: object }>(a: T, b?: Partial<T>): T => ({ ...a, ...b, base: { ...a.base, ...b?.base } })
   const damaged = new Error('That file is damaged'), fresh = core.defaults()
-  const p: Project = { ...base, items: [], editing: null, ...q, bin: merge(base.bin, q.bin), socket: merge(base.socket, q.socket), wrench: merge(base.wrench, q.wrench), collet: merge(base.collet, q.collet), cutter: merge({ ...base.cutter, ...(q.cutter ? { by_group: false } : {}) }, q.cutter), drawer: { ...base.drawer, ...q.drawer } }
+  const p: Project = { ...base, items: [], editing: null, ...q, bin: merge(base.bin, q.bin), socket: merge(base.socket, q.socket), wrench: merge(base.wrench, q.wrench), collet: merge(base.collet, q.collet), cutter: merge({ ...base.cutter, ...(q.cutter ? { by_group: false } : {}) }, q.cutter), drawer: { ...base.drawer, ...q.drawer }, foam: { ...fresh.foam, ...q.foam } }
   // Collets are labeled by grip size now, so an old list of series starts over.
   if (Array.isArray(p.collet.sizes) && seriesNamed(p.collet)) { const s = core.tools().find(s => s.id === 'er20-metric')!; p.collet = fromSet(s, p.collet) }
   if (!kinds.some(k => k[0] === p.kind) || !['mm', 'in'].includes(p.unit) || p.printer?.length !== 3 || !p.printer.every(v => v >= 50 && v <= 2000) || !Array.isArray(p.items)) throw damaged
   // Every design must at least be readable by the core. A design problem is fine.
   const readable = (o: ReturnType<typeof made>) => { if (typeof o === 'string' && /invalid type|missing field|expected|unknown/.test(o)) throw damaged }
-  for (const [k] of kinds) if (k !== 'drawer') readable(made(core, design({ ...p, kind: k, editing: null }, k as DesignKind)))
+  for (const [k] of kinds) if (k !== 'drawer' && k !== 'foam') readable(made(core, design({ ...p, kind: k, editing: null }, k as DesignKind)))
   const checked = (list: Placed[]) => { const ids = new Set<string>(); return list.map((i: Placed) => {
     if (typeof i?.id !== 'string' || ids.has(i.id) || ![i.x, i.y].every(Number.isFinite) || ![0, 1, 2, 3].includes(i.turn) || (i.name !== undefined && typeof i.name !== 'string') || !i.design) throw damaged
     ids.add(i.id); readable(made(core, i.design))
@@ -49,6 +55,7 @@ function open(core: Core, text: string, base: Project): Project {
   }) }
   const sound = (d: Project['drawer']) => { try { core.plan(d, []) } catch { throw damaged } return d }
   p.items = checked(p.items); sound(p.drawer)
+  try { core.foam(p.foam) } catch { throw damaged }
   // Older files have one drawer and no list of them.
   if (!Array.isArray(q.drawers)) { p.drawers = [{ id: '1', name: 'Drawer 1', drawer: p.drawer, items: p.items }]; p.at = '1' }
   else {
@@ -60,12 +67,15 @@ function open(core: Core, text: string, base: Project): Project {
     })
     if (!seen.has(p.at)) throw damaged
   }
-  if (p.kind === 'drawer' || p.items.find(i => i.id === p.editing)?.design.kind !== p.kind) p.editing = null
+  if (p.kind === 'drawer' || p.kind === 'foam' || p.items.find(i => i.id === p.editing)?.design.kind !== p.kind) p.editing = null
   return p
 }
 
 /** The open drawer is already in the project, so the list needn't hold it twice. */
-const save = (p: Project) => JSON.stringify({ app: 'toolcrib-organizer', version: 3, project: { ...p, drawers: p.drawers.map(s => s.id === p.at ? { ...s, items: [] } : s) } })
+const save = (p: Project, pics?: Record<string, string>) => JSON.stringify({ app: 'toolcrib-organizer', version: 4, ...(pics && Object.keys(pics).length ? { pics } : {}), project: { ...p, drawers: p.drawers.map(s => s.id === p.at ? { ...s, items: [] } : s) } })
+
+/** A project file carries the pictures of its traced tools too. */
+const keep = async (p: Project) => download('organizer.toolcrib.json', save(p, await packPics(p.foam.tools.flatMap(t => t.pic ? [t.pic.id] : []))), 'application/json')
 
 export function App({ core }: { core: Core }) {
   const [h, act] = useReducer(history, undefined, () => ({ past: [], now: start(core), next: [], tag: '', at: 0 })), p = h.now
@@ -75,8 +85,8 @@ export function App({ core }: { core: Core }) {
   const show = useCallback((v: number) => fmt(v, p.unit, p.unit === 'in' ? 3 : 1), [p.unit])
   const [dark, setDark] = useState(() => (localStorage.getItem(KEY + '-theme') ?? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')) === 'dark')
   const [opts, setOpts] = useState<ViewOptions>({ tools: true, edges: true, section: false, sizes: true })
-  const [menu, setMenu] = useState(false), [message, setMessage] = useState('')
-  useEffect(() => { const t = setTimeout(() => localStorage.setItem(KEY, save(p)), 300); return () => clearTimeout(t) }, [p])
+  const [menu, setMenu] = useState(false), [message, setMessage] = useState(''), [flat, setFlat] = useState(true)
+  useEffect(() => { const t = setTimeout(() => { try { localStorage.setItem(KEY, save(p)) } catch { setMessage('This browser is out of storage, so changes are no longer kept. Save a project file.') } }, 300); return () => clearTimeout(t) }, [p])
 
   const host = useRef<HTMLDivElement>(null), tags = [0, 1, 2, 3, 4, 5].map(() => useRef<HTMLSpanElement>(null)), [view, setView] = useState<Viewport | null>(null)
   useEffect(() => { setView(new Viewport(host.current!, tags.map(t => t.current!))) }, []) // eslint-disable-line
@@ -89,7 +99,7 @@ export function App({ core }: { core: Core }) {
     const key = (e: KeyboardEvent) => {
       const typing = /^(INPUT|SELECT|TEXTAREA)$/.test((e.target as HTMLElement).tagName) && (e.target as HTMLInputElement).type !== 'checkbox', mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase()
       if (k === 'escape') setMenu(false)
-      if (mod && k === 's') { e.preventDefault(); download('organizer.toolcrib.json', save(p), 'application/json') }
+      if (mod && k === 's') { e.preventDefault(); void keep(p) }
       if (typing) return
       if (mod && k === 'z') { e.preventDefault(); act({ do: e.shiftKey ? 'redo' : 'undo' }) }
       else if (mod && k === 'y') { e.preventDefault(); act({ do: 'redo' }) }
@@ -97,23 +107,24 @@ export function App({ core }: { core: Core }) {
       else if (!mod && k === '1') view?.look('iso')
       else if (!mod && k === '2') view?.look('top')
       else if (!mod && k === '3') view?.look('front')
+      else if (!mod && k === '4') view?.look('bottom')
     }
     addEventListener('keydown', key); return () => removeEventListener('keydown', key)
   }, [p, view])
 
-  const load = async (f?: File) => { if (f) try { set(open(core, await f.text(), p)); setMessage('') } catch (e) { setMessage((e as Error).message) } }
+  const load = async (f?: File) => { if (f) try { const t = await f.text(), next = open(core, t, p); await unpackPics(JSON.parse(t).pics); set(next); setMessage('') } catch (e) { setMessage((e as Error).message) } }
   const land = useRef<string | null>(null)
   const mode = { core, p, set, view, read, show, menu, setMenu, message, setMessage, setDims, onDim, land }
 
-  return <div className={p.kind === 'drawer' ? 'app shelves' : 'app'}>
+  return <div className={p.kind === 'drawer' ? 'app shelves' : p.kind === 'foam' ? 'app foamy' : 'app'}>
     <header>
       <span className="logo" role="img" aria-label="ToolCrib Organizer"><svg height="15" viewBox="-4 -5 590 103" dangerouslySetInnerHTML={{ __html: lettering }} /><span>ORGANIZER</span></span>
-      <nav aria-label="What to design">{kinds.map(([k, n]) => <button type="button" key={k} title={n} aria-label={n} aria-current={p.kind === k ? 'page' : undefined} onClick={() => { set({ ...p, kind: k, editing: null }); setMessage('') }}><Icon n={k} s={17} /><span>{n}</span></button>)}</nav>
+      <nav aria-label="What to design">{kinds.map(([k, n]) => <button type="button" key={k} title={n} aria-label={n} aria-current={(p.editing ? 'drawer' : p.kind) === k ? 'page' : undefined} onClick={() => { land.current = p.editing; set({ ...p, kind: k, editing: null }); setMessage('') }}><Icon n={k} s={17} /><span>{n}</span></button>)}</nav>
       <div className="acts">
         <button type="button" className="ib" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!h.past.length} onClick={() => act({ do: 'undo' })}><Icon n="undo" /></button>
         <button type="button" className="ib" aria-label="Redo" title="Redo (Ctrl+Y)" disabled={!h.next.length} onClick={() => act({ do: 'redo' })}><Icon n="redo" /></button>
         <label className="ib" title="Open a saved project"><input className="vh" type="file" aria-label="Open a saved project" accept=".json,application/json" onChange={e => { void load(e.target.files?.[0]); e.target.value = '' }} /><Icon n="open" /></label>
-        <button type="button" className="ib" aria-label="Save project file" title="Save project file (Ctrl+S)" onClick={() => download('organizer.toolcrib.json', save(p), 'application/json')}><Icon n="save" /></button>
+        <button type="button" className="ib" aria-label="Save project file" title="Save project file (Ctrl+S)" onClick={() => void keep(p)}><Icon n="save" /></button>
         <button type="button" className="ib" aria-label={dark ? 'Use light theme' : 'Use dark theme'} title={dark ? 'Light theme' : 'Dark theme'} onClick={() => setDark(!dark)}><Icon n="theme" /></button>
         <div className="seg" role="group" aria-label="Units">{(['mm', 'in'] as const).map(u => <button type="button" key={u} aria-pressed={p.unit === u} onClick={() => set({ ...p, unit: u })}>{u}</button>)}</div>
         <button type="button" className="btn p" aria-haspopup="dialog" aria-expanded={menu} onClick={() => setMenu(!menu)}><Icon n="export" s={16} />Export</button>
@@ -121,16 +132,17 @@ export function App({ core }: { core: Core }) {
     </header>
 
     <main className="view" aria-label="3D view"><div ref={host} className="gl" />{tags.map((t, i) => <Callout key={i} el={t} k={i} dim={dims[i]} unit={p.unit} read={read} show={show} set={mm => onDim.current(i, mm)} />)}</main>
-    {p.kind === 'drawer' ? <><DrawerMode key={p.at} {...mode} /><Drawers core={core} p={p} set={q => { set(q); setMessage('') }} /></> : <DesignMode {...mode} sets={sets} />}
+    {p.kind === 'drawer' ? <><DrawerMode key={p.at} {...mode} /><Drawers core={core} p={p} set={q => { set(q); setMessage('') }} /></> : p.kind === 'foam' ? <FoamMode {...mode} flat={flat} setFlat={setFlat} dark={dark} /> : <DesignMode {...mode} sets={sets} />}
 
-    <div className="pill" role="toolbar" aria-label="View">
+    {!(p.kind === 'foam' && flat) && <div className="pill" role="toolbar" aria-label="View">
       <button type="button" className="ib" aria-label="Fit to view" title="Fit to view (F)" onClick={() => view?.look('keep')}><Icon n="fit" /></button>
       <button type="button" className="ib txt" title="3D view (1)" onClick={() => view?.look('iso')}>3D</button>
       <button type="button" className="ib txt" title="Top view (2)" onClick={() => view?.look('top')}>Top</button>
       <button type="button" className="ib txt" title="Front view (3)" onClick={() => view?.look('front')}>Front</button>
+      <button type="button" className="ib txt" title="Bottom view, to see the feet (4)" onClick={() => view?.look('bottom')}>Bottom</button>
       {([['tools', 'Show tools', 'tools'], ['section', 'Cut in half', 'section'], ['edges', 'Edges', 'edges'], ['sizes', 'Sizes', 'measure']] as const).map(([k, n, i]) =>
-        (k !== 'tools' || p.kind !== 'bin') && <button type="button" key={k} className="ib" aria-pressed={opts[k]} aria-label={n} title={n} onClick={() => setOpts({ ...opts, [k]: !opts[k] })}><Icon n={i} /></button>)}
-    </div>
+        (k !== 'tools' || p.kind !== 'bin' && p.kind !== 'foam') && <button type="button" key={k} className="ib" aria-pressed={opts[k]} aria-label={n} title={n} onClick={() => setOpts({ ...opts, [k]: !opts[k] })}><Icon n={i} /></button>)}
+    </div>}
 
   </div>
 }

@@ -6,9 +6,9 @@ import type { Bin, Design, Output, Rack, Rect, Shown, ToolSet } from './engine/t
 import { exacter, mesher } from './engine/workers.ts'
 import { Icon } from './fields.tsx'
 import { BinInside, BinOutside, RackOutside } from './panels.tsx'
-import { download, Line, Sheet, type Job, type Mode } from './shared.tsx'
+import { download, Line, Name, Sheet, type Job, type Mode } from './shared.tsx'
 import { SizeTable } from './SizeTable.tsx'
-import { add, bare, called, count, cutters, design, fmt, lifted, made, newShelf, openShelf, plainRim, settle, shelves, taller, type Built, type DesignKind } from './state.ts'
+import { add, alter, bare, blocks, called, count, cutters, design, fillUp, fmt, lifted, made, newShelf, openShelf, plainRim, shelves, stretched, taller, type Built, type DesignKind } from './state.ts'
 import { ALONE, type Ghost, type Sides } from './viewport.ts'
 
 type Clash = { row: number; volume: number }
@@ -21,9 +21,12 @@ export function DesignMode({ core, p, set, view, read, show, menu, setMenu, mess
   const [exact, setExact] = useState<{ out: Output; shown: Exact[]; ms: number } | { out: Output; error: string } | null>(null)
   const [error, setError] = useState(''), [job, setJob] = useState<Job>(null)
 
-  const change = (next: Design, tag = '') => {
-    if (editing) set(settle(core, { ...p, items: p.items.map(i => i.id === editing.id ? { ...i, design: next } : i) }, editing.id), tag)
-    else set({ ...p, [kind]: bare(next) }, tag)
+  /** Returns what stood in the way, if anything did. */
+  const change = (next: Design, tag = '', low?: [boolean, boolean]): string => {
+    if (!editing) { set({ ...p, [kind]: bare(next) }, tag); return '' }
+    const r = alter(core, p, editing.id, next, low)
+    setMessage(r.why); if (r.p !== p) set(r.p, tag && editing.id + tag)
+    return r.why
   }
   const built = useMemo<Built>(() => { try { return { out: core.build(d), error: null } } catch (e) { return { out: null, error: (e as Error).message } } }, [core, kind, editing?.design, p[kind]]) // eslint-disable-line
   const out = built.out
@@ -81,11 +84,11 @@ export function DesignMode({ core, p, set, view, read, show, menu, setMenu, mess
   useEffect(() => { view?.select(focus) }, [view, focus, preview, solids])
 
   const size = out?.size ?? (empty ? null : preview?.out.size) ?? [0, 0, 0], dims = size.map(show)
-  // Bins can be pulled to size, or have a size typed over, right in the view.
+  // Anything can be pulled to size, or have a size typed over, right in the view.
   const box: Rect = [-size[0] / 2, -size[1] / 2, size[0] / 2, size[1] / 2]
-  const frame = () => view?.grips(kind === 'bin' && out ? box : null, size[2], true)
+  const frame = () => view?.grips(out ? box : null, size[2], kind === 'bin')
   useEffect(() => { frame(); return () => view?.grips(null) }, [view, kind, size.join(), !!out]) // eslint-disable-line
-  useEffect(() => { setDims(empty ? [] : size.map(mm => ({ mm, edit: kind === 'bin' }))) }, [size.join(), kind]) // eslint-disable-line
+  useEffect(() => { setDims(empty ? [] : size.map((mm, k) => ({ mm, edit: kind === 'bin' || k < 2 }))) }, [size.join(), kind]) // eslint-disable-line
   const bite = p.unit === 'in' ? 25.4 / 16 : 1
   /** The same bin with one side near this size, in cells when it has feet. */
   const resized = (b: { kind: 'bin' } & Bin, k: 0 | 1, mm: number, typed = false): { kind: 'bin' } & Bin => {
@@ -93,25 +96,36 @@ export function DesignMode({ core, p, set, view, read, show, menu, setMenu, mess
     const now = k ? b.ny : b.nx, step = now % 1 || b.base.half ? 0.5 : 1, n = (mm - b.base.over[k] - b.base.over[k + 2] + b.base.clearance) / b.base.pitch
     return { ...b, [k ? 'ny' : 'nx']: Math.min(20, Math.max(step, Math.round(n / step) * step)) }
   }
-  const pulled = (next: { kind: 'bin' } & Bin, sides: Sides, done: boolean): Ghost[] => {
-    const o = made(core, next)
-    if (done) { if (typeof o === 'string') setMessage(o); else { setMessage(''); if (JSON.stringify(next) !== JSON.stringify(d)) change(next) } frame(); return [] }
+  const pulled = (next: Design, sides: Sides, done: boolean): Ghost[] => {
+    const low: [boolean, boolean] = [sides[0], sides[1]]
+    if (done) { const o = made(core, next); if (typeof o === 'string') setMessage(o); else { setMessage(''); if (JSON.stringify(next) !== JSON.stringify(d)) change(next, '', low) } frame(); return [] }
+    // In a drawer it only goes as far as there is room.
+    const o = made(core, editing ? alter(core, p, editing.id, next, low).p.items.find(i => i.id === editing.id)!.design : next)
     const s = typeof o === 'string' ? size : o.size, r = [...box] as Rect
     for (const k of [0, 1]) if (sides[k]) r[k] = r[k + 2] - s[k]; else r[k + 2] = r[k] + s[k]
     return [{ id: ALONE, rect: r, z: 0, h: s[2], ok: typeof o !== 'string', text: (sides.some(Boolean) ? [s[0], s[1]] : [s[2]]).map(show).join(' × ') }]
   }
   useEffect(() => {
     onDim.current = (which, mm) => {
-      if (d.kind !== 'bin') return
+      if (d.kind !== 'bin') {
+        if (which === 2) return
+        const next = stretched(core, d, which as 0 | 1, mm), o = made(core, next), why = change(next)
+        return setMessage(why || (typeof o === 'string' ? o : Math.abs(o.size[which] - mm) > 0.5 ? d.base.kind === 'grid' ? `Holders with Gridfinity feet come in ${fmt(d.base.pitch * (d.base.half ? 0.5 : 1), p.unit)} ${p.unit} steps, so this is the nearest that fits.` : `These tools need at least ${show(o.size[which])} ${p.unit}.` : ''))
+      }
       const next = which === 2 ? taller(core, d, mm) : resized(d, which as 0 | 1, mm, true), o = made(core, next)
       if (typeof o === 'string') return setMessage(o)
-      change(next)
-      setMessage(Math.abs(o.size[which] - mm) > 0.05 ? `Bins with Gridfinity feet come in ${fmt(d.base.pitch, p.unit)} ${p.unit} steps, so this is the nearest. A flat base can be any size.` : '')
+      const why = change(next)
+      setMessage(why ? why : Math.abs(o.size[which] - mm) > 0.05 ? `Bins with Gridfinity feet come in ${fmt(d.base.pitch, p.unit)} ${p.unit} steps, so this is the nearest. A flat base can be any size.` : '')
     }
     if (!view) return
     view.onPick = r => setFocus(r); view.onDrag = () => null; view.onDrop = () => {}; view.onDraw = () => []
     view.onStretch = (sides, dx, dy, done) => {
-      if (d.kind !== 'bin') return []
+      if (d.kind !== 'bin') {
+        let next = d
+        if (sides[0] || sides[2]) next = stretched(core, next, 0, size[0] + (sides[0] ? -dx : dx), bite)
+        if (sides[1] || sides[3]) next = stretched(core, next, 1, size[1] + (sides[1] ? -dy : dy), bite)
+        return pulled(next, sides, done)
+      }
       let next = d
       if (sides[0] || sides[2]) next = resized(next, 0, size[0] + (sides[0] ? -dx : dx))
       if (sides[1] || sides[3]) next = resized(next, 1, size[1] + (sides[1] ? -dy : dy))
@@ -139,6 +153,15 @@ export function DesignMode({ core, p, set, view, read, show, menu, setMenu, mess
     } catch (e) { setJob({ checks: [{ ok: false, text: (e as Error).message }], ok: false, name: up }) }
   }
 
+  // Back to the drawer, or on to the next organizer in it.
+  const done = () => { if (editing) { land.current = editing.id; setMessage(''); set({ ...p, kind: 'drawer', editing: null }) } }
+  const step = (by: number) => { const l = p.items, i = l[(l.findIndex(i => i.id === p.editing) + by + l.length) % l.length]; setMessage(''); set({ ...p, kind: i.design.kind, editing: i.id }) }
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && !menu && !/^(INPUT|SELECT|TEXTAREA)$/.test((e.target as HTMLElement).tagName)) done() }
+    addEventListener('keydown', key); return () => removeEventListener('keydown', key)
+  })
+  const troubles = useMemo(() => { try { return editing ? core.plan(p.drawer, blocks(core, p)).troubles.filter(t => t.id === editing.id) : [] } catch { return [] } }, [core, p.drawer, p.items, p.editing, p.unit]) // eslint-disable-line
+
   // Putting it in a drawer: the open one, another, or a new one.
   const drawers = shelves(p), [target, setTarget] = useState(p.at), [full, setFull] = useState(false)
   const to = drawers.find(s => s.id === target)
@@ -158,8 +181,11 @@ export function DesignMode({ core, p, set, view, read, show, menu, setMenu, mess
   return <>
     {built.error && <p className="stop" role={empty ? undefined : 'alert'}><Icon n={empty ? 'info' : 'warn'} />{built.error}</p>}
     {!preview && !built.error && <p className="stop">{error || 'Loading the geometry engine'}</p>}
-    {!built.error && preview && <div className="bar">{editing
-      ? <><span>In {drawers.find(s => s.id === p.at)?.name}: <b>{editing.name || called(editing.design, p.unit)}</b></span><button type="button" className="btn p" onClick={() => { land.current = editing.id; set({ ...p, kind: 'drawer', editing: null }) }}>Back to drawer</button></>
+    {(editing || !built.error && preview) && <div className="bar">{editing
+      ? <><button type="button" className="btn turn" aria-label="Previous in this drawer" title="Previous in this drawer" disabled={p.items.length < 2} onClick={() => step(-1)}><Icon n="chev" s={14} /></button>
+        <span>In {drawers.find(s => s.id === p.at)?.name}: <b>{editing.name || called(editing.design, p.unit)}</b></span>
+        <button type="button" className="btn" aria-label="Next in this drawer" title="Next in this drawer" disabled={p.items.length < 2} onClick={() => step(1)}><Icon n="chev" s={14} /></button>
+        <button type="button" className="btn p" title="Back to the drawer (Esc)" onClick={done}>Done</button></>
       : <><button type="button" className="btn p" onClick={() => send(to ? target : '')}><Icon n="drawer" s={16} />Add to {to?.name ?? 'a new drawer'}</button>
         <select aria-label="Which drawer to add it to" value={to ? target : ''} onChange={e => setTarget(e.target.value)}>{drawers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}<option value="">New drawer</option></select></>}</div>}
 
@@ -167,17 +193,18 @@ export function DesignMode({ core, p, set, view, read, show, menu, setMenu, mess
       <h2>{rack ? rack.kind === 'collet' && rack.series ? `${rack.series} collets` : { socket: 'Sockets', wrench: 'Wrenches', collet: 'Collets', cutter: cutters[rack.cutter] }[rack.kind] : 'Inside the bin'}{rack && <span className="num">{count(rack)}</span>}</h2>
       <div className="scroll">{rack
         ? <SizeTable key={kind + p.editing} kind={rack.kind} rack={rack} rows={rows} flagged={flagged} unit={p.unit} sets={sets} read={read} focus={focus} setFocus={setFocus}
-            expand={(t, s) => core.sizes(t, s)} nominal={(s, u) => core.nominal(s, u)} set={setRack} />
+            expand={(t, s) => core.sizes(t, s)} nominal={(s, u) => core.nominal(s, u)} set={setRack} fill={(next, i) => fillUp(core, rack, { ...next, kind: rack.kind }, i)} />
         : bin && <BinInside value={bin} set={setBin} {...L} />}</div>
     </aside>
 
     <aside className="card right" aria-label="Settings">
       <h2>{rack ? 'Organizer' : 'Outside the bin'}</h2>
-      <div className="scroll">{rack ? <RackOutside key={kind + p.editing} kind={rack.kind} value={rack} set={setRack} {...L} /> : bin && <BinOutside value={bin} set={setBin} {...L} />}</div>
+      <div className="scroll">{editing && <div className="sec"><Name p={p} i={editing} set={set} />{bin && <p className="mut sm">Changes here affect only this bin.</p>}</div>}{rack ? <RackOutside key={kind + p.editing} kind={rack.kind} value={rack} set={setRack} {...L} /> : bin && <BinOutside whole={!!editing} value={bin} set={setBin} {...L} />}</div>
       <section className="checks" aria-label="Checks" aria-live="polite">
         {message && <Line n="warn" t={message} />}
         {full && !editing && <button type="button" className="btn" onClick={() => send('')}>Put it in a new drawer</button>}
         {error && <Line n="warn" t={error} />}
+        {troubles.map(t => <Line key={t.text} n="warn" t={t.text} />)}
         {out && fresh && !!tools && (preview.clash.length
           ? <Line n="warn" t={`These don’t fit their place: ${[...new Set(preview.clash.map(c => rows[c.row]?.size))].join(', ')}`} />
           : <Line n="ok" t={`All ${tools} tools fit without touching`} />)}

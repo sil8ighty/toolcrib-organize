@@ -25,6 +25,8 @@ export function random(seed: number, bin: Bin, rack: Rack, sets: ToolSet[]): Des
       tab: one(['none', 'full', 'left', 'center', 'right']), tab_depth: num(8, 20), tab_width: num(10, 50), tab_angle: int(30, 70), labels: Array.from({ length: 12 }, () => one(words)), label_style: one(['raised', 'top', 'engraved', 'inlay']), label_size: num(4, 9),
       cutouts: [yes(0.2), yes(0.2), yes(0.2), yes(0.2)], cutout_width: num(0.2, 0.8), cutout_depth: num(5, 40), vents: yes(0.2), vent_size: num(5, 15), lid: one(['none', 'none', 'flat', 'stack']), lid_fit: num(0.1, 0.5), edge: one(['sharp', 'chamfer', 'round']), edge_size: num(0.2, 3),
     }
+    b.front = yes(0.3) ? one(['BOLTS', 'M3 / M4', 'Q-tips']) : ''; b.front_size = num(4, 30)
+    if (yes(0.5)) b.merge = Array.from({ length: int(1, 2) }, () => { const i = int(0, cols.length - 1), j = int(0, rows.length - 1); return [i, j, int(i, 3), int(j, 2)] })
     return { kind: 'bin', ...b }
   }
   const kind = one(['socket', 'wrench', 'wrench', 'collet', 'cutter', 'cutter', 'cutter']), s = one(sets.filter(s => s.kind === kind)), full = fromSet(s, rack), from = int(0, Math.max(0, full.sizes.length - 3))
@@ -39,5 +41,12 @@ export function random(seed: number, bin: Bin, rack: Rack, sets: ToolSet[]): Des
     k.sizes = k.sizes.slice(0, 4).map(r => ({ ...r, qty: int(1, 9) }))
     if (yes()) k.sizes.push({ ...k.sizes[0], pins: { ...k.sizes[0].pins, length: { v: (k.sizes[0].pins.length?.v ?? 60) * num(0.8, 1.6) } }, qty: int(1, 6) })
   }
+  if (yes(0.4)) k.width = num(60, 320)
+  if (yes(0.25)) k.depth = num(40, 260)
+  k.drain = yes(0.3); k.drain_d = num(2, 12); k.sit = num(0.3, 0.75); k.label_back = yes(0.3); k.label_len = yes(0.3); k.rail = yes(0.7) ? 0 : num(9, 30)
+  if (kind === 'wrench') k.ends = one(['combo', 'combo', 'open', 'box'])
+  if (kind === 'cutter' && yes(0.4)) k.cutter = one(['spot', 'reamer', 'tap'])
+  if ((kind === 'socket' || kind === 'collet') && yes(0.3)) k.title = one(['3/8 DRIVE', 'ER20'])
+  if (kind !== 'cutter' && yes(0.3)) k.sizes = k.sizes.map(r => ({ ...r, qty: int(1, 3) }))
   return { kind: s.kind, ...k }
 }

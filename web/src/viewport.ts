@@ -19,7 +19,7 @@ export type Sides = [boolean, boolean, boolean, boolean]
 /** The id of a design shown on its own. */
 export const ALONE = '*'
 interface Frame { rect: Rect; z: number; lift: boolean }
-type Look = 'iso' | 'top' | 'front'
+type Look = 'iso' | 'top' | 'front' | 'bottom'
 
 /** The 3D view. Draws only when something changes. */
 export class Viewport {
@@ -42,6 +42,9 @@ export class Viewport {
   #solid = new Map<MeshData, T.BufferGeometry>()
   #line = new Map<MeshData, T.BufferGeometry>()
   onPick: (row: number | null, id: string | null) => void = () => {}
+  /** An organizer was double-clicked. */
+  onOpen: (id: string) => void = () => {}
+  #tapped = { id: null as string | null, at: 0 }
   /** Asked while an organizer is dragged. The pose is where its own shape goes, and the rest shows what else changes. */
   onDrag: (id: string, dx: number, dy: number) => { pose: Pose | null; ok: boolean; ghosts: Ghost[] } | null = () => null
   onDrop: (id: string, dx: number, dy: number) => void = () => {}
@@ -100,8 +103,8 @@ export class Viewport {
       if (!f) return
       if (this.#carrying) { this.#carrying = false; this.#ghost([]) }
       this.#group.traverse(o => { delete o.userData.held })
-      if (f.pen) { this.#ghost([]); if (keep) this.onDraw(f.pen, f.moved ? this.#inside(floor(e, 0)) : null, true) }
-      else if (!f.moved) { if (keep) this.onPick(this.#hit(e)?.object.userData.row ?? null, f.id) }
+      if (f.pen) { this.#tapped.id = null; this.#ghost([]); if (keep) this.onDraw(f.pen, f.moved ? this.#inside(floor(e, 0)) : null, true) }
+      else if (!f.moved) { if (keep) { this.onPick(this.#hit(e)?.object.userData.row ?? null, f.id); this.#tap(f.id) } }
       else if (f.id) { const p = floor(e, f.at.z); if (p && keep) this.onDrop(f.id, p.x - f.at.x, p.y - f.at.y); else this.onDrop(f.id, 0, 0) }
       this.#style()
     }
@@ -154,11 +157,20 @@ export class Viewport {
       const s = start, p = s && where(e, s.frame); start = null
       if (!s) return
       this.#frame = s.frame; this.#ghost([])
-      if (p && keep && Math.hypot(e.clientX - s.at[0], e.clientY - s.at[1]) > 2) move(s.p, p, true)
+      const far = Math.hypot(e.clientX - s.at[0], e.clientY - s.at[1]) > 2
+      if (p && keep && far) move(s.p, p, true)
+      // The first click brings the grips up, so the second one can land on a grip.
+      else if (keep && !far) this.#tap(this.#id)
     }
     g.addEventListener('pointerup', e => stop(e, true)); g.addEventListener('pointercancel', e => stop(e, false))
     host.append(g)
     return g
+  }
+
+  #tap(id: string | null) {
+    const now = performance.now(), twice = id !== null && id === this.#tapped.id && now - this.#tapped.at < 450
+    this.#tapped = { id: twice ? null : id, at: now }
+    if (twice) this.onOpen(id)
   }
 
   /** A point on the floor in the drawer's own measurements. */
@@ -244,10 +256,10 @@ export class Viewport {
   }
 
   /** One design on its own. */
-  show(shown: Shown[], size: P3) {
+  show(shown: Shown[], size: P3, guess = false) {
     this.#frame = this.#mark = null; this.#ghost([])
     this.#group.position.set(0, 0, 0)
-    const alone = this.#make(shown, undefined, false); alone.userData.id = ALONE
+    const alone = this.#make(shown, undefined, guess); alone.userData.id = ALONE
     this.#swap([alone], new Set(shown.map(s => s.mesh)), size)
   }
 
@@ -287,8 +299,8 @@ export class Viewport {
         const wrong = held ? held === 'bad' : id && this.#bad.has(id)
         o.visible = !tool || this.#opt.tools
         m.color.set(on ? (d ? 0x9cc3dd : 0x3b7ba0) : tool ? (d ? 0x9ba0a6 : 0x9aa1a8) : wrong ? (d ? 0xd9776f : 0xe08a83) : id && id === this.#id ? (d ? 0x7fa9c4 : 0x8fb9d1)
-          : role === 'label' ? 0x457b9d : role === 'rim' ? o.userData.color ?? 0xe8702a : role === 'lid' || role === 'divider' ? (d ? 0x8f98a3 : 0xc3ccd4) : role === 'plate' ? (d ? 0x7c828b : 0xb4bcc5) : d ? 0xb4b9c0 : 0xe4e7ea)
-        m.metalness = tool ? 0.85 : 0; m.roughness = tool ? 0.34 : 0.72
+          : role === 'label' ? 0x457b9d : role === 'rim' ? o.userData.color ?? 0xe8702a : role === 'foam' ? o.userData.color ?? 0x2a2c30 : role === 'lid' || role === 'divider' ? (d ? 0x8f98a3 : 0xc3ccd4) : role === 'plate' ? (d ? 0x7c828b : 0xb4bcc5) : d ? 0xb4b9c0 : 0xe4e7ea)
+        m.metalness = tool ? 0.85 : 0; m.roughness = tool ? 0.34 : role === 'foam' ? 0.95 : 0.72
         const side = this.#opt.section ? T.DoubleSide : T.FrontSide
         if (m.side !== side) m.needsUpdate = true
         m.side = side; m.clippingPlanes = clip
@@ -305,7 +317,7 @@ export class Viewport {
     this.#group.traverse(o => { if (o.visible && (o instanceof T.Mesh)) box.expandByObject(o) })
     if (box.isEmpty()) return
     const c = box.getCenter(new T.Vector3()), s = box.getSize(new T.Vector3()), top = from === 'top' || (from === 'keep' && !this.#orbit.enableRotate)
-    const dir = top ? [0, -0.001, 1] : { iso: [-0.62, -1.15, 0.95], front: [0, -1, 0.02], keep: this.#cam.position.clone().sub(this.#orbit.target).toArray() }[from as 'iso']
+    const dir = top ? [0, -0.001, 1] : { iso: [-0.62, -1.15, 0.95], front: [0, -1, 0.02], bottom: [-0.45, -0.85, -1.15], keep: this.#cam.position.clone().sub(this.#orbit.target).toArray() }[from as 'iso']
     if (from !== 'keep') this.#framed = from
     // From above, a long lens keeps walls from leaning, and dragging pans.
     this.#cam.fov = top ? 6 : 32

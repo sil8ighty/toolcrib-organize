@@ -1,8 +1,8 @@
 import { useRef, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react'
 import type { Core } from './engine/core.ts'
 import type { Check } from './engine/files.ts'
-import { Icon, Length, type Read } from './fields.tsx'
-import { fmt, type Project, type Unit } from './state.ts'
+import { Entry, Icon, Length, type Read } from './fields.tsx'
+import { called, fmt, type Placed, type Project, type Unit } from './state.ts'
 import type { Viewport } from './viewport.ts'
 
 export interface Mode {
@@ -34,6 +34,10 @@ export function Callout({ el, k, dim, unit, read, show, set }: { el: RefObject<H
         onChange={e => setBad(read(e.target.value, unit) === null)} onBlur={e => end(e.target.value)} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter' && !bad) end(e.currentTarget.value); if (e.key === 'Escape') end(null) }} />
     : dim.edit ? <button type="button" title={`${name}. Click to change it`} aria-label={`${name} ${show(dim.mm)} ${unit}. Change it`} onClick={start}>{show(dim.mm)}</button> : <span title={name}>{show(dim.mm)}</span>)}</span>
 }
+
+/** What an organizer in the open drawer is called. */
+export const Name = ({ p, i, set }: { p: Project; i: Placed; set: Mode['set'] }) =>
+  <label className="f"><span>Name</span><span className="in"><Entry text label="Name" value={i.name ?? ''} placeholder={called(i.design, p.unit)} parse={t => t.length <= 60} onDone={t => set({ ...p, items: p.items.map(o => o.id === i.id ? { ...o, name: t.trim() || undefined } : o) })} /></span></label>
 
 export const Line = ({ n, t, onClick }: { n: 'ok' | 'warn' | 'info'; t: string; onClick?: () => void }) =>
   <p className={'line ' + n}><Icon n={n} s={15} />{onClick ? <button type="button" onClick={onClick}>{t}</button> : <span>{t}</span>}</p>
