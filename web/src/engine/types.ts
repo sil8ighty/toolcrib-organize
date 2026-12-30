@@ -13,14 +13,17 @@ export type Node =
   | { op: 'prism'; axis: Axis; at: number; h: number; loops: Loop[] }
   | { op: 'turn'; x: number; y: number; outline: Loop }
   | { op: 'flare'; x: number; y: number; z: number; w: number; d: number; r: number; e: number }
+  | { op: 'thread'; x: number; y: number; z: number; h: number; r: number; root: number; wide: number; narrow: number; pitch: number; at: number }
   | { op: 'fuse'; items: Node[] }
   | { op: 'cut'; base: Node; tools: Node[] }
   | { op: 'common'; a: Node; b: Node }
   | { op: 'at'; item: Node; at: P3[] }
   | { op: 'place'; item: Node; m: number[] }
 
-export type Role = 'print' | 'foam' | 'rim' | 'label' | 'divider' | 'lid'
-export interface Part { name: string; role: Role; count: number; copies: P3[]; node: Node; color?: string }
+export type Role = 'print' | 'foam' | 'rim' | 'label' | 'divider' | 'lid' | 'card' | 'plate' | 'part'
+/** A turn in degrees about an axis through a point, with a climb, in one stretch of opening. */
+export interface Motion { at: P3; axis: 'x' | 'z'; turn: number; rise: number; span: P2 }
+export interface Part { name: string; role: Role; count: number; copies: P3[]; node: Node; color?: string; bed?: number[]; motion?: Motion }
 export interface Reference { name: string; row: number; node: Node }
 export interface Note { level: 'warn' | 'info'; text: string; rows?: number[] }
 export type Source = 'measured' | 'published' | 'between' | 'held' | 'estimated'
@@ -48,6 +51,8 @@ export interface Bin extends Rim {
   scoop: boolean; scoop_r: number; scoop_flush: boolean; slope: number
   tab: 'none' | 'full' | 'left' | 'center' | 'right'; tab_depth: number; tab_width: number; tab_angle: number
   labels: string[]; label_style: Label; label_size: number; front: string; front_size: number
+  open_front: boolean; front_h: number; front_run: number; card: boolean; card_text: string; grip: boolean
+  slots: boolean; slot_step: number; cradle: boolean; plates: string[]; plate_fit: number
   cutouts: [boolean, boolean, boolean, boolean]; cutout_width: number; cutout_depth: number
   vents: boolean; vent_size: number; lid: 'none' | 'flat' | 'stack'; lid_fit: number; edge: EdgeStyle; edge_size: number
 }
@@ -100,6 +105,12 @@ export interface Rack extends Rim {
   drain: boolean; drain_d: number; sit: number
   ends: 'combo' | 'open' | 'box'; label_back: boolean; rail: number
 }
+export interface Canister { across: number; height: number; wall: number; floor: number; lid: number; pitch: number; fit: number; gasket: number; grip: boolean; text: string; text_size: number }
+export interface TipOut { width: number; depth: number; height: number; wall: number; tip: number; cells: number; join: boolean; mount: boolean; text: string; text_size: number }
+export interface Case { width: number; depth: number; base: number; lid: number; wall: number; floor: number; corner: number; cols: number; rows: number; screw: number; snap: number; text: string; text_size: number }
+export type Shape = 'canister' | 'tipout' | 'case'
+/** A box that closes. It keeps the sizes of all three shapes. */
+export interface Boxed { shape: Shape; canister: Canister; tipout: TipOut; case: Case }
 export type Cutter = 'mill' | 'ball' | 'chamfer' | 'drill' | 'spot' | 'reamer' | 'tap'
 export type Design = ({ kind: 'bin' } & Bin) | ({ kind: 'socket' | 'wrench' | 'collet' | 'cutter' } & Rack)
 
@@ -110,7 +121,7 @@ export interface ToolSet {
 }
 
 export interface MeshData { positions: Float32Array; normals: Float32Array; indices: Uint32Array }
-export interface Shown { name: string; role: Role | 'tool' | 'plate'; count: number; copies?: P3[]; row?: number; mesh: MeshData; edges?: Float32Array; volume: number; color?: string }
+export interface Shown { name: string; role: Role | 'tool' | 'plate'; count: number; copies?: P3[]; row?: number; mesh: MeshData; edges?: Float32Array; volume: number; color?: string; bed?: number[]; motion?: Motion }
 
 // Mirrors core/src/foam.rs, photo.rs and trace.rs.
 /** Closed outline: x, y and the bulge of the piece that follows. 0 is a line, 1 a half circle to the left. */

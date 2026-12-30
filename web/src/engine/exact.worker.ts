@@ -19,7 +19,7 @@ serve({
     try {
       const shown: Exact[] = parts.map(p => {
         const s = e.build(p.node), facts = e.facts(s), mesh = e.mesh(s)
-        return { name: p.name, role: p.role, count: p.count, copies: p.copies, mesh, edges: e.edges(s), volume: facts.volume, facts, color: p.color }
+        return { name: p.name, role: p.role, count: p.count, copies: p.copies, mesh, edges: e.edges(s), volume: facts.volume, facts, color: p.color, bed: p.bed, motion: p.motion }
       })
       return { result: { shown, ms: performance.now() - t } }
     } finally { e.clear() }

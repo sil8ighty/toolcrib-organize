@@ -15,7 +15,7 @@ serve({
       const solids = parts.map(p => ({ p, s: e.solid(p.node) }))
       const shown: Shown[] = solids.map(({ p, s }) => {
         if (String(s.status()) !== 'NoError' || s.isEmpty()) throw new Error(`${p.name} could not be built`)
-        return { name: p.name, role: p.role, count: p.count, copies: p.copies, mesh: e.mesh(s), volume: s.volume(), color: p.color }
+        return { name: p.name, role: p.role, count: p.count, copies: p.copies, mesh: e.mesh(s), volume: s.volume(), color: p.color, bed: p.bed, motion: p.motion }
       })
       // Every tool is pushed into its place and the overlap measured.
       const clash: { row: number; volume: number }[] = []

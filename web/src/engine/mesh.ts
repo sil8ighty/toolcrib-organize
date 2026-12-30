@@ -59,6 +59,7 @@ export class MeshEngine {
         at(e + 0.4, 0.031); at(e + 0.4, 1)
         return this.#rings(n.x, n.y, secs)
       }
+      case 'thread': return this.#thread(n)
       case 'fuse': return this.#k(M.union(n.items.map(i => this.solid(i))))
       case 'cut': return this.#k(M.difference([this.solid(n.base), ...n.tools.map(t => this.solid(t))]))
       case 'common': {
@@ -113,6 +114,27 @@ export class MeshEngine {
 
   #section(loops: Loop[]): CrossSection {
     return this.#k(this.#w.CrossSection.evenOdd(loops.map(flatten)))
+  }
+
+  /** A groove wound past both ends, then cut level. */
+  #thread(n: Extract<Node, { op: 'thread' }>): Manifold {
+    const { r, root, wide, narrow, pitch } = n, M = this.#w.Manifold, per = circle(Math.max(r, root)), out = Math.sign(r - root)
+    // The flanks carry on a little past the cylinder, whose flat pieces would otherwise graze it.
+    const past = 0.08, lap = past * (wide - narrow) / Math.abs(r - root), cover = r + out * past
+    const from = Math.floor((n.z - n.at) / pitch) - 1, to = Math.ceil((n.z + n.h - n.at) / pitch) + 1, k = (to - from) * per
+    const v = new Float32Array((k + 1) * 12), t: number[] = []
+    // Clockwise seen from +y at the start, so the faces look outward either way round.
+    const ring = [[cover, -wide - lap], [cover, wide + lap], [root, narrow], [root, -narrow]]
+    if (out < 0) ring.reverse()
+    for (let i = 0; i <= k; i++) {
+      const a = 2 * Math.PI * (i % per) / per, z = n.at + (from + i / per) * pitch
+      ring.forEach(([q, h], j) => v.set([n.x + q * Math.cos(a), n.y + q * Math.sin(a), z + h], i * 12 + j * 3))
+      if (i < k) for (let j = 0; j < 4; j++) { const p = i * 4 + j, q = i * 4 + (j + 1) % 4; t.push(p, p + 4, q, q, p + 4, q + 4) }
+    }
+    const e = k * 4
+    t.push(0, 1, 2, 0, 2, 3, e, e + 2, e + 1, e, e + 3, e + 2)
+    const wound = this.#k(new M(new this.#w.Mesh({ numProp: 3, vertProperties: v, triVerts: new Uint32Array(t) }))), R = Math.max(r, root) + 5
+    return this.#k(wound.intersect(this.#k(this.#k(M.cylinder(n.h, R, R, 16)).translate(n.x, n.y, n.z))))
   }
 
   #rings(x: number, y: number, secs: Section[]): Manifold {

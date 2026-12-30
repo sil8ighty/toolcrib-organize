@@ -27,9 +27,9 @@ for (let seed = first; seed < first + count && performance.now() - began < limit
     for (const r of o.refs) for (const m of live) hit = Math.max(hit, mesh.overlap(m, mesh.solid(r.node)))
     if (hit > 0.05) bad.push(`${seed} ${d.kind}: tool overlaps by ${hit.toFixed(2)} mm3`)
     // Loose parts must go into the bin without touching it.
-    o.parts.forEach((p, i) => { if (p.role === 'divider' || p.role === 'lid') { const whole = o.parts[1]?.role === 'rim' ? mesh.join(live[0], live[1]) : live[0]; let v = mesh.overlap(whole, live[i])
+    o.parts.forEach((p, i) => { if (p.role === 'divider' || p.role === 'lid' || p.role === 'card') { const whole = o.parts[1]?.role === 'rim' ? mesh.join(live[0], live[1]) : live[0]; let v = mesh.overlap(whole, live[i])
       // It must also slide in: check it part way up, through the lip.
-      if (p.role === 'divider') for (const up of [6, 15, 40]) v += mesh.overlap(whole, live[i].translate(0, 0, up))
+      if (p.role === 'divider' || p.role === 'card') for (const up of [6, 15, 40]) v += mesh.overlap(whole, live[i].translate(0, 0, up))
       if (v > 0.05) bad.push(`${seed} ${d.kind}: ${p.name} overlaps the bin by ${v.toFixed(2)} mm3`) } })
     const shapes = o.parts.map(p => solid.build(p.node)), { text, back } = solid.step(shapes)
     const e: Exported = { step: text, back, parts: shapes.map(s => ({ facts: solid.facts(s) })) }

@@ -52,6 +52,8 @@ impl Rim {
                 copies: vec![],
                 node: half(z, top + 100.0, &body),
                 color: Some(self.rim_color.clone()),
+                bed: None,
+                motion: None,
             },
         );
         notes.push(info(format!("To color the rim, change filament once, at {}.", both(z))));

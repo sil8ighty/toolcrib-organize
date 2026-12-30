@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import { BoxMode, shapes } from './BoxMode.tsx'
 import { DesignMode } from './DesignMode.tsx'
 import { DrawerMode } from './DrawerMode.tsx'
 import { Drawers } from './Drawers.tsx'
@@ -12,12 +13,12 @@ import { design, fmt, fromSet, history, made, seriesNamed, type DesignKind, type
 import { Viewport, type ViewOptions } from './viewport.ts'
 
 const KEY = 'toolcrib-organizer'
-const kinds: [Kind, string][] = [['drawer', 'Drawers'], ['bin', 'Bin'], ['socket', 'Sockets'], ['wrench', 'Wrenches'], ['collet', 'Collets'], ['cutter', 'Cutters'], ['foam', 'Foam']]
+const kinds: [Kind, string][] = [['drawer', 'Drawers'], ['bin', 'Bin'], ['box', 'Boxes'], ['socket', 'Sockets'], ['wrench', 'Wrenches'], ['collet', 'Collets'], ['cutter', 'Cutters'], ['foam', 'Foam']]
 
 function start(core: Core): Project {
-  const { bin, rack: plain, drawer, foam } = core.defaults(), rack = { ...plain, base: { ...plain.base, kind: 'grid' as const } }, sets = core.tools(), of = (id: string) => sets.find(s => s.id === id)!
+  const { bin, rack: plain, drawer, foam, box } = core.defaults(), rack = { ...plain, base: { ...plain.base, kind: 'grid' as const } }, sets = core.tools(), of = (id: string) => sets.find(s => s.id === id)!
   const fresh: Project = {
-    kind: 'drawer', editing: null, foam, drawer, items: [], drawers: [{ id: '1', name: 'Drawer 1', drawer, items: [] }], at: '1', unit: 'mm', printer: [256, 256, 256], bin: { ...bin, nx: 3, ny: 2, cols: [1, 1, 1], labels: ['M4', 'M5', 'M6'] },
+    kind: 'drawer', editing: null, foam, box, drawer, items: [], drawers: [{ id: '1', name: 'Drawer 1', drawer, items: [] }], at: '1', unit: 'mm', printer: [256, 256, 256], bin: { ...bin, nx: 3, ny: 2, cols: [1, 1, 1], labels: ['M4', 'M5', 'M6'] },
     socket: { ...fromSet(of('wright-q38std-metric'), rack), lines: 2, step: 0 },
     wrench: { ...fromSet(of('wright-comb-metric'), rack), gap: 5 }, collet: { ...fromSet(of('er20-metric'), rack), lines: 2, gap: 5 },
     cutter: { ...fromSet(of('mill-carbide-inch'), rack), seat: 20, by_group: true },
@@ -39,13 +40,13 @@ function open(core: Core, text: string, base: Project): Project {
   if (f?.app !== 'toolcrib-organizer' || !f.project) throw new Error('That is not an Organizer file')
   const q = f.project, merge = <T extends { base: object }>(a: T, b?: Partial<T>): T => ({ ...a, ...b, base: { ...a.base, ...b?.base } })
   const damaged = new Error('That file is damaged'), fresh = core.defaults()
-  const p: Project = { ...base, items: [], editing: null, ...q, bin: merge(base.bin, q.bin), socket: merge(base.socket, q.socket), wrench: merge(base.wrench, q.wrench), collet: merge(base.collet, q.collet), cutter: merge({ ...base.cutter, ...(q.cutter ? { by_group: false } : {}) }, q.cutter), drawer: { ...base.drawer, ...q.drawer }, foam: { ...fresh.foam, ...q.foam } }
+  const p: Project = { ...base, items: [], editing: null, ...q, bin: merge(base.bin, q.bin), socket: merge(base.socket, q.socket), wrench: merge(base.wrench, q.wrench), collet: merge(base.collet, q.collet), cutter: merge({ ...base.cutter, ...(q.cutter ? { by_group: false } : {}) }, q.cutter), drawer: { ...base.drawer, ...q.drawer }, foam: { ...fresh.foam, ...q.foam }, box: { ...fresh.box, ...q.box, canister: { ...fresh.box.canister, ...q.box?.canister }, tipout: { ...fresh.box.tipout, ...q.box?.tipout }, case: { ...fresh.box.case, ...q.box?.case } } }
   // Collets are labeled by grip size now, so an old list of series starts over.
   if (Array.isArray(p.collet.sizes) && seriesNamed(p.collet)) { const s = core.tools().find(s => s.id === 'er20-metric')!; p.collet = fromSet(s, p.collet) }
   if (!kinds.some(k => k[0] === p.kind) || !['mm', 'in'].includes(p.unit) || p.printer?.length !== 3 || !p.printer.every(v => v >= 50 && v <= 2000) || !Array.isArray(p.items)) throw damaged
   // Every design must at least be readable by the core. A design problem is fine.
   const readable = (o: ReturnType<typeof made>) => { if (typeof o === 'string' && /invalid type|missing field|expected|unknown/.test(o)) throw damaged }
-  for (const [k] of kinds) if (k !== 'drawer' && k !== 'foam') readable(made(core, design({ ...p, kind: k, editing: null }, k as DesignKind)))
+  for (const [k] of kinds) if (k !== 'drawer' && k !== 'foam' && k !== 'box') readable(made(core, design({ ...p, kind: k, editing: null }, k as DesignKind)))
   const checked = (list: Placed[]) => { const ids = new Set<string>(); return list.map((i: Placed) => {
     if (typeof i?.id !== 'string' || ids.has(i.id) || ![i.x, i.y].every(Number.isFinite) || ![0, 1, 2, 3].includes(i.turn) || (i.name !== undefined && typeof i.name !== 'string') || !i.design) throw damaged
     ids.add(i.id); readable(made(core, i.design))
@@ -56,6 +57,8 @@ function open(core: Core, text: string, base: Project): Project {
   const sound = (d: Project['drawer']) => { try { core.plan(d, []) } catch { throw damaged } return d }
   p.items = checked(p.items); sound(p.drawer)
   try { core.foam(p.foam) } catch { throw damaged }
+  if (!shapes.some(s => s[0] === p.box.shape)) throw damaged
+  for (const [shape] of shapes) try { core.build({ kind: 'box', ...p.box, shape }) } catch (e) { readable((e as Error).message) }
   // Older files have one drawer and no list of them.
   if (!Array.isArray(q.drawers)) { p.drawers = [{ id: '1', name: 'Drawer 1', drawer: p.drawer, items: p.items }]; p.at = '1' }
   else {
@@ -67,7 +70,7 @@ function open(core: Core, text: string, base: Project): Project {
     })
     if (!seen.has(p.at)) throw damaged
   }
-  if (p.kind === 'drawer' || p.kind === 'foam' || p.items.find(i => i.id === p.editing)?.design.kind !== p.kind) p.editing = null
+  if (p.kind === 'drawer' || p.kind === 'foam' || p.kind === 'box' || p.items.find(i => i.id === p.editing)?.design.kind !== p.kind) p.editing = null
   return p
 }
 
@@ -132,7 +135,7 @@ export function App({ core }: { core: Core }) {
     </header>
 
     <main className="view" aria-label="3D view"><div ref={host} className="gl" />{tags.map((t, i) => <Callout key={i} el={t} k={i} dim={dims[i]} unit={p.unit} read={read} show={show} set={mm => onDim.current(i, mm)} />)}</main>
-    {p.kind === 'drawer' ? <><DrawerMode key={p.at} {...mode} /><Drawers core={core} p={p} set={q => { set(q); setMessage('') }} /></> : p.kind === 'foam' ? <FoamMode {...mode} flat={flat} setFlat={setFlat} dark={dark} /> : <DesignMode {...mode} sets={sets} />}
+    {p.kind === 'drawer' ? <><DrawerMode key={p.at} {...mode} /><Drawers core={core} p={p} set={q => { set(q); setMessage('') }} /></> : p.kind === 'foam' ? <FoamMode {...mode} flat={flat} setFlat={setFlat} dark={dark} /> : p.kind === 'box' ? <BoxMode {...mode} /> : <DesignMode {...mode} sets={sets} />}
 
     {!(p.kind === 'foam' && flat) && <div className="pill" role="toolbar" aria-label="View">
       <button type="button" className="ib" aria-label="Fit to view" title="Fit to view (F)" onClick={() => view?.look('keep')}><Icon n="fit" /></button>
@@ -141,7 +144,7 @@ export function App({ core }: { core: Core }) {
       <button type="button" className="ib txt" title="Front view (3)" onClick={() => view?.look('front')}>Front</button>
       <button type="button" className="ib txt" title="Bottom view, to see the feet (4)" onClick={() => view?.look('bottom')}>Bottom</button>
       {([['tools', 'Show tools', 'tools'], ['section', 'Cut in half', 'section'], ['edges', 'Edges', 'edges'], ['sizes', 'Sizes', 'measure']] as const).map(([k, n, i]) =>
-        (k !== 'tools' || p.kind !== 'bin' && p.kind !== 'foam') && <button type="button" key={k} className="ib" aria-pressed={opts[k]} aria-label={n} title={n} onClick={() => setOpts({ ...opts, [k]: !opts[k] })}><Icon n={i} /></button>)}
+        (k !== 'tools' || p.kind !== 'bin' && p.kind !== 'foam' && p.kind !== 'box') && <button type="button" key={k} className="ib" aria-pressed={opts[k]} aria-label={n} title={n} onClick={() => setOpts({ ...opts, [k]: !opts[k] })}><Icon n={i} /></button>)}
     </div>}
 
   </div>

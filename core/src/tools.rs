@@ -526,6 +526,8 @@ impl Rack {
                     copies: vec![],
                     node: fuse(up),
                     color: None,
+                    bed: None,
+                    motion: None,
                 });
             } else {
                 up.insert(0, body);
@@ -541,6 +543,8 @@ impl Rack {
                 copies: vec![],
                 node: body,
                 color: None,
+                bed: None,
+                motion: None,
             },
         );
         parts

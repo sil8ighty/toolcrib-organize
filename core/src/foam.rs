@@ -471,6 +471,8 @@ impl Foam {
             copies: vec![],
             node,
             color: Some(color.clone()),
+            bed: None,
+            motion: None,
         };
         Ok(if self.top > 0.05 && self.top < self.h - 0.05 && deep <= self.top {
             let seam = self.h - self.top;

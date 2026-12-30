@@ -3,6 +3,7 @@
 
 pub mod bin;
 pub mod bounds;
+pub mod boxes;
 pub mod cutter;
 pub mod drawer;
 pub mod foam;
@@ -35,6 +36,7 @@ pub enum Design {
     Wrench(tools::Rack),
     Collet(tools::Rack),
     Cutter(tools::Rack),
+    Box(boxes::Boxed),
 }
 
 #[derive(Serialize)]
@@ -70,6 +72,10 @@ pub fn build(d: &Design) -> Result<Output, String> {
             }?;
             let body = (r.base.z0() + 1.0, o.top);
             (o.parts, o.refs, o.rows, o.size, o.notes, o.swap, o.tall, &r.rim, body)
+        }
+        Design::Box(b) => {
+            let o = b.build()?;
+            return Ok(Output { parts: o.parts, refs: vec![], rows: vec![], size: o.size, reach: o.reach, top: o.size[2], swap: None, rim: None, notes: o.notes });
         }
     };
     let rim = rim.paint(&mut parts, body.0, body.1, &mut notes);
@@ -270,7 +276,7 @@ fn handle(input: &[u8]) -> Result<Value, String> {
     match serde_json::from_slice(input).map_err(|e| e.to_string())? {
         Request::Build { design } => to(serde_json::to_value(build(&design)?)),
         Request::Most { rack, row } => rack.most(row).map(|n| json!(n)),
-        Request::Defaults => Ok(json!({ "bin": bin::Bin::default(), "rack": tools::Rack::default(), "drawer": Drawer::default(), "foam": foam::Foam::default() })),
+        Request::Defaults => Ok(json!({ "bin": bin::Bin::default(), "rack": tools::Rack::default(), "drawer": Drawer::default(), "foam": foam::Foam::default(), "box": boxes::Boxed::default() })),
         Request::Tools => to(serde_json::from_str(TOOLS)),
         Request::Length { text, unit } => units::parse_len(&text, Unit::parse(&unit))
             .map(|v| json!(v))

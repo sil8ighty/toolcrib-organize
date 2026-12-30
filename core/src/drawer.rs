@@ -744,6 +744,8 @@ impl Drawer {
                                 copies: vec![],
                                 node,
                                 color: None,
+                                bed: None,
+                                motion: None,
                             }],
                             size: [cx1 - cx0, cy1 - cy0, self.floor() + RIDGE],
                             at: vec![at(0)],

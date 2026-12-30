@@ -104,6 +104,22 @@ pub enum Node {
         r: f64,
         e: f64,
     },
+    /// What a right-handed thread takes out of a cylinder of radius r about x, y,
+    /// level at both ends. The root is outside r for a nut and inside for a bolt.
+    Thread {
+        x: f64,
+        y: f64,
+        z: f64,
+        h: f64,
+        r: f64,
+        root: f64,
+        /// Half the groove's width at r, and at the root.
+        wide: f64,
+        narrow: f64,
+        pitch: f64,
+        /// Height of the groove's middle where it faces +x.
+        at: f64,
+    },
     Fuse {
         items: Vec<Node>,
     },
@@ -246,7 +262,7 @@ pub fn standing(w: f64, d: f64, r: f64, z1: f64, edge: Edge, most: f64) -> Node 
 #[derive(Clone, Debug, Serialize)]
 pub struct Part {
     pub name: String,
-    /// "print", "rim", "label", "divider" or "lid"
+    /// "print", "rim", "label", "divider", "lid", "card", "plate" or "part"
     pub role: &'static str,
     /// How many to print.
     pub count: usize,
@@ -256,6 +272,23 @@ pub struct Part {
     /// Its own color, when the user picked one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// Row-major turn that puts it on the print bed, when its role doesn't say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bed: Option<[f64; 9]>,
+    /// How it moves when the box is opened.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub motion: Option<Motion>,
+}
+
+/// A turn about an axis through `at`, in degrees, with a climb along z.
+#[derive(Clone, Debug, Serialize)]
+pub struct Motion {
+    pub at: [f64; 3],
+    pub axis: Axis,
+    pub turn: f64,
+    pub rise: f64,
+    /// The part of opening in which it moves, from 0 to 1.
+    pub span: [f64; 2],
 }
 
 /// A real tool shown in place and used to test the fit. Never exported.

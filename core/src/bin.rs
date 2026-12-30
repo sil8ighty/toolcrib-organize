@@ -224,6 +224,29 @@ pub struct Bin {
     pub front: String,
     pub front_size: f64,
 
+    /// A low front with sloped sides, to reach in while another bin sits on top.
+    pub open_front: bool,
+    /// Height of the low front, and how far back the sides reach full height.
+    /// 0 picks a size that suits the bin.
+    pub front_h: f64,
+    pub front_run: f64,
+    /// A slot in the low front for a label card that slides in from above.
+    pub card: bool,
+    pub card_text: String,
+    /// Upright grooves around the outside.
+    pub grip: bool,
+
+    /// Lanes from front to back, with slots for plates that can be moved.
+    /// The lanes are the columns.
+    pub slots: bool,
+    /// From one slot to the next.
+    pub slot_step: f64,
+    /// Round floors, so tools roll to the middle.
+    pub cradle: bool,
+    /// Plates in each lane from the front, as text with commas between them.
+    pub plates: Vec<String>,
+    pub plate_fit: f64,
+
     /// Finger cutouts: front, back, left, right.
     pub cutouts: [bool; 4],
     /// Share of the wall, 0 to 1.
@@ -282,6 +305,17 @@ impl Default for Bin {
             label_size: 6.0,
             front: String::new(),
             front_size: 10.0,
+            open_front: false,
+            front_h: 0.0,
+            front_run: 0.0,
+            card: false,
+            card_text: String::new(),
+            grip: false,
+            slots: false,
+            slot_step: 15.0,
+            cradle: true,
+            plates: vec![],
+            plate_fit: 0.15,
             cutouts: [false; 4],
             cutout_width: 0.5,
             cutout_depth: 15.0,
@@ -316,6 +350,64 @@ fn split(size: f64, shares: &[f64], gap: f64) -> Vec<(f64, f64)> {
 /// How deep the front text is cut.
 const FRONT: f64 = 0.4;
 
+/// The label slot, from the outside in: a thin frame, the slot, a wall behind.
+const FRAME: f64 = 0.8;
+const SLOT: f64 = 1.6;
+const CARD: f64 = 1.2;
+const HOLDER: f64 = FRAME + SLOT + 1.0;
+
+/// Movable plates lean back this far, so their labels face up out of a drawer.
+/// The page turns them flat for printing by the same angle.
+const LEAN: f64 = 25.0;
+const PLATE: f64 = 1.6;
+/// How far the plates reach into the walls.
+const BITE: f64 = 0.9;
+
+/// The low front of a bin, seen from the side.
+struct Front {
+    /// Top of the front wall.
+    h: f64,
+    /// Where the sides start to rise, and where they reach full height.
+    from: f64,
+    to: f64,
+    top: f64,
+}
+
+impl Front {
+    /// Height of the side walls this far back.
+    fn at(&self, y: f64) -> f64 {
+        if y <= self.from {
+            self.h
+        } else {
+            self.h + (y - self.from) / (self.to - self.from) * (self.top - self.h)
+        }
+    }
+    /// Everything above the low front.
+    fn cut(&self, w: f64, d: f64) -> Node {
+        let slope = (self.top - self.h) / (self.to - self.from);
+        let (y, z) = (self.to + 2.0 / slope, self.top + 2.0);
+        // The bend is rounded, so it neither cracks nor catches a sleeve.
+        let turn = slope.atan();
+        let r = 6.0f64.min((self.from + d / 2.0 - 0.5) / (turn / 2.0).tan());
+        let back = r * (turn / 2.0).tan();
+        let on = |a: f64| [self.from - back + r * a.sin(), self.h + r * (1.0 - a.cos())];
+        prism(
+            Axis::X,
+            -w / 2.0 - 1.0,
+            w + 2.0,
+            Loop {
+                start: [-d / 2.0 - 1.0, self.h],
+                segs: vec![
+                    Seg::Line(on(0.0)),
+                    Seg::Arc(on(turn / 2.0), on(turn)),
+                    Seg::Line([y, z]),
+                    Seg::Line([-d / 2.0 - 1.0, z]),
+                ],
+            },
+        )
+    }
+}
+
 pub struct Built {
     pub parts: Vec<Part>,
     pub size: [f64; 3],
@@ -327,7 +419,141 @@ pub struct Built {
 
 impl Bin {
     pub fn build(&self) -> Result<Built, String> {
-        let mut notes = vec![];
+        if self.slots {
+            let mut notes = vec![];
+            return self.lanes(&mut notes).make(notes);
+        }
+        self.make(vec![])
+    }
+
+    /// The same bin with everything a slotted tray needs, and nothing it can't have.
+    fn lanes(&self, notes: &mut Vec<Note>) -> Bin {
+        let least = if self.lip == "stack" { LIP_LAND } else { 2.2 };
+        if self.wall + 0.01 < least {
+            notes.push(info(format!("The walls are {} thick, to hold the slots.", both(least))));
+        }
+        let mut off = vec![];
+        for (on, name) in [
+            (self.rows.len() > 1, "front-to-back compartments"),
+            (self.scoop, "scoops"),
+            (self.slope > 0.0, "a sloped floor"),
+            (self.tab != "none", "label tabs"),
+            (self.open_front, "the open front"),
+            (self.vents, "vents"),
+        ] {
+            if on {
+                off.push(name);
+            }
+        }
+        if !off.is_empty() {
+            notes.push(info(format!("A slotted tray leaves out {}.", off.join(", "))));
+        }
+        Bin {
+            wall: self.wall.max(least),
+            divider: self.divider.max(2.0 * BITE + 0.8),
+            rows: vec![1.0],
+            merge: vec![],
+            removable: false,
+            divider_drop: 0.0,
+            scoop: false,
+            slope: 0.0,
+            tab: "none".into(),
+            open_front: false,
+            vents: false,
+            fillet: 0.0,
+            base: Base { light: false, ..self.base.clone() },
+            ..self.clone()
+        }
+    }
+
+    /// Slots across every lane, and the plates that stand in them.
+    fn slotted(&self, cols: &[(f64, f64)], y0: f64, y1: f64, floor: f64, h: f64, notes: &mut Vec<Note>) -> Result<(Vec<Node>, Vec<Part>), String> {
+        let (tan, cos) = (deg(LEAN).tan(), deg(LEAN).cos());
+        let fit = self.plate_fit.clamp(0.0, 0.5);
+        // Thickness as a level cut sees it.
+        let gap = (PLATE + 2.0 * fit) / cos;
+        let top = h + LIP + 3.0;
+        let (first, last) = (y0 + 1.0, y1 - 1.0 - gap - (h + LIP - floor) * tan);
+        let step = self.slot_step.clamp(6.0, 200.0);
+        let n = ((last - first) / step + 1e-6).floor();
+        if n < 0.0 {
+            return Err("This tray is too tall for its depth, so no slots fit. Make it deeper or lower.".into());
+        }
+        let n = n as usize + 1;
+        let at = |i: usize| first + i as f64 * step;
+        let lean = |y: f64, z: f64| y + (z - floor) * tan;
+        let cuts = cols
+            .iter()
+            .map(|&(a, b)| Node::At {
+                item: Box::new(prism(
+                    Axis::X,
+                    a - BITE,
+                    b - a + 2.0 * BITE,
+                    Loop::poly(&[[0.0, floor], [gap, floor], [lean(gap, top), top], [lean(0.0, top), top]]),
+                )),
+                at: (0..n).map(|i| [0.0, at(i), 0.0]).collect(),
+            })
+            .collect();
+        let mut parts = vec![];
+        // Along the plate, from the floor to just under whatever stacks on top.
+        let long = (h - floor - 0.6) / cos;
+        for (lane, &(a, b)) in cols.iter().enumerate() {
+            let names: Vec<&str> = self.plates.get(lane).map(|s| s.split(',').map(str::trim).collect()).unwrap_or_default();
+            let names = if names.iter().all(|s| s.is_empty()) && names.len() < 2 { vec![] } else { names };
+            if names.len() > n {
+                notes.push(warn(format!("Lane {} has {} plates but only {n} slots. The last ones were left off.", lane + 1, names.len())));
+            }
+            let count = names.len().min(n);
+            for (k, name) in names.iter().take(n).enumerate() {
+                let wide = b - a + 2.0 * (BITE - fit);
+                let c = 0.6;
+                // Drawn flat, with its lower edge at y = 0 and its face up.
+                let (l, r) = (-wide / 2.0, wide / 2.0);
+                let mut all = vec![prism(
+                    Axis::Z,
+                    0.0,
+                    PLATE,
+                    Loop::poly(&[[l + c, 0.0], [r - c, 0.0], [r, c], [r, long - c], [r - c, long], [l + c, long], [l, long - c], [l, c]]),
+                )];
+                if let Some(t) = text::layout(name, 10.0).filter(|_| !name.is_empty()) {
+                    let cap = self.label_size.min(10.0 * (b - a - 2.0) / t.width).min(10.0 * (long - 3.0) / t.tall);
+                    if cap < 3.0 {
+                        notes.push(warn(format!("The label \"{name}\" is only {} tall. Under 3 mm rarely prints cleanly.", both(cap))));
+                    }
+                    if let Some(t) = text::layout(name, cap).filter(|_| cap > 1.5) {
+                        all.push(t.solid(0.0, long - 1.5 - t.tall / 2.0, PLATE - 0.3, 0.9));
+                    }
+                }
+                let (s, y) = (deg(LEAN).sin(), at(k * n / count) + gap);
+                // Up along the lean, with the face to the front. Its back lower
+                // edge stands on the floor, clear of the slot by the fit.
+                let lift = 0.02;
+                parts.push(Part {
+                    name: if name.is_empty() { format!("Plate {}-{}", lane + 1, k + 1) } else { format!("Plate {name}") },
+                    role: "plate",
+                    count: 1,
+                    copies: vec![],
+                    node: Node::Place {
+                        item: Box::new(fuse(all)),
+                        m: [
+                            1.0, 0.0, 0.0, (a + b) / 2.0, //
+                            0.0, s, -cos, y - fit / cos + lift * tan, //
+                            0.0, cos, s, floor + lift,
+                        ],
+                    },
+                    color: None,
+                    bed: None,
+                    motion: None,
+                });
+            }
+        }
+        if parts.iter().any(|p| matches!(&p.node, Node::Place { item, .. } if matches!(**item, Node::Fuse { .. }))) {
+            notes.push(info(format!("Plates print flat, labels up. For labels in a second color, change filament at {}.", both(PLATE))));
+        }
+        Ok((cuts, parts))
+    }
+
+    fn make(&self, mut notes: Vec<Note>) -> Result<Built, String> {
         let b = &self.base;
         let c = b.clearance;
         let half = |v: f64| (v * 2.0).round() / 2.0;
@@ -386,6 +612,16 @@ impl Bin {
                 both(rb)
             )));
         }
+
+        let low = self.open_front.then(|| self.low_front(d, h, rim, floor, land, &mut notes)).transpose()?;
+        let card = match &low {
+            Some(f) if self.card => self.card_size(w, f, z0, &mut notes),
+            None if self.card => {
+                notes.push(info("A label card needs the open front, so its slot was left off."));
+                None
+            }
+            _ => None,
+        };
 
         // One cavity per compartment, already shaped by its scoop, slope and tab.
         let depth = rows.iter().map(|r| r.1 - r.0).fold(f64::MAX, f64::min);
@@ -486,6 +722,9 @@ impl Bin {
                     cavity.push(flare((l + r) / 2.0, (f + b) / 2.0, r - l, b - f, rc, h - drop, inner));
                 }
                 let front = if j0 == 0 { land } else { 0.0 };
+                if let (Some(_), 0) = (card, j0) {
+                    fill.push(bar(xa, y0 - q, floor - 1.0, xa + xl, HOLDER - d / 2.0, h));
+                }
                 if slope > 0.0 {
                     let rise = (cd * deg(slope).tan()).min(top - floor - 2.0);
                     fill.push(prism(
@@ -503,6 +742,7 @@ impl Bin {
                 }
                 if scoop && sr >= 2.0 {
                     let off = if self.scoop_flush { front } else { 0.0 };
+                    let off = if card.is_some() && j0 == 0 { off.max(HOLDER - t) } else { off };
                     // The arc dips 0.03 mm into the floor so the surfaces cross
                     // instead of just touching, which CAD engines handle badly.
                     let (cy_, cz) = (y0 + off + sr, floor + sr - 0.03);
@@ -535,10 +775,33 @@ impl Bin {
                         fill.push(prism(Axis::X, xa, xl, l));
                     }
                 }
+                if self.slots && self.cradle {
+                    // A shallow round, a little under the floor so the two cross.
+                    let (sag, dip) = ((cw * 0.2).min((top - floor) * 0.35), floor - 0.03);
+                    fill.push(prism(
+                        Axis::Y,
+                        y0 - q,
+                        cd + 2.0 * q,
+                        Loop {
+                            start: [x0, floor + sag],
+                            segs: vec![
+                                Seg::Arc([cx, dip], [x1, floor + sag]),
+                                Seg::Line([x1 + q, floor + sag]),
+                                Seg::Line([x1 + q, floor - 1.0]),
+                                Seg::Line([x0 - q, floor - 1.0]),
+                                Seg::Line([x0 - q, floor + sag]),
+                            ],
+                        },
+                    ));
+                }
                 let back = if j == rows.len() - 1 { land } else { 0.0 };
                 if tab_on {
                     let td = (self.tab_depth + back).min(cd - 6.0).min((zt - 1.2 - floor - 1.0) / tan);
-                    if td < 4.0 {
+                    if low.as_ref().is_some_and(|f| f.at(y1 - td) < zt + 1.0) {
+                        if i == 0 {
+                            notes.push(info("Rows under the open front have no label tabs."));
+                        }
+                    } else if td < 4.0 {
                         if k == 0 {
                             notes.push(warn("There is no room for label tabs. Make the bin taller or deeper."));
                         }
@@ -622,7 +885,8 @@ impl Bin {
                 }
                 if removable {
                     let deep = |outer: bool| 1.6 + if outer { land } else { 0.0 };
-                    fill.extend(self.guides(iw, y0, y1, floor, top, (deep(j == 0), deep(j == rows.len() - 1))));
+                    let near = if card.is_some() && j == 0 { HOLDER - t + 1.6 } else { deep(j == 0) };
+                    fill.extend(self.guides(iw, y0, y1, floor, top, (near, deep(j == rows.len() - 1))));
                 }
                 cavities.push(cut(fuse(cavity), fill));
             }
@@ -703,6 +967,21 @@ impl Bin {
         }
         tools.extend(holes);
         let body_top = h + rim;
+        let mut loose = vec![];
+        if self.slots {
+            let (cuts, plates) = self.slotted(&cols, rows[0].0, rows[0].1, floor, h, &mut notes)?;
+            tools.extend(cuts);
+            loose = plates;
+        }
+        if let Some(f) = &low {
+            tools.push(f.cut(w, d));
+        }
+        if let Some((cw, zs)) = card {
+            let (y, hi) = (FRAME - d / 2.0, h + rim + 3.0);
+            tools.push(bar(-cw / 2.0 - 0.25, y, zs, cw / 2.0 + 0.25, y + SLOT, hi));
+            // The frame is open at the top, so raised letters slide past it.
+            tools.push(bar(-cw / 2.0 + 2.0, -d / 2.0 - 1.0, zs + 1.6, cw / 2.0 - 2.0, y + 0.1, hi));
+        }
         self.cutouts(w, d, floor, body_top, tab_on, &mut tools, &mut notes);
         if self.vents {
             let hi = top - 2.0;
@@ -715,12 +994,16 @@ impl Bin {
                 hi,
                 if tab_on { hi - tab_reach } else { hi },
                 scoop,
+                low.as_ref(),
                 &mut tools,
                 &mut notes,
             );
         }
+        if self.grip {
+            self.grooves(w, d, z0 + 2.0, h - 2.5, card.is_some() || !self.front.trim().is_empty(), &mut tools, &mut notes);
+        }
 
-        if let Some(t) = self.front_text(w, d, z0.max(1.0) + 0.8, h - 1.0, body_top, &mut notes) {
+        if let Some(t) = self.front_text(w, d, z0.max(1.0) + 0.8, low.as_ref().map_or(h, |f| f.h) - 1.0, body_top, &mut notes) {
             tools.push(t);
         }
 
@@ -755,6 +1038,8 @@ impl Bin {
                         copies: vec![],
                         node: fuse(place(zt - raise, raise)),
                         color: None,
+                        bed: None,
+                        motion: None,
                     });
                 }
                 "top" => parts.push(Part {
@@ -764,6 +1049,8 @@ impl Bin {
                     copies: vec![],
                     node: fuse(place(zt, raise)),
                     color: None,
+                    bed: None,
+                    motion: None,
                 }),
                 _ => {
                     let mut all = vec![body];
@@ -781,8 +1068,11 @@ impl Bin {
                 copies: vec![],
                 node: body,
                 color: None,
+                bed: None,
+                motion: None,
             },
         );
+        parts.append(&mut loose);
         if removable {
             let ch = (top - floor).min(h - self.divider_drop - floor);
             for (i, &(y0, y1)) in rows.iter().enumerate() {
@@ -796,7 +1086,8 @@ impl Bin {
                 // to drop straight past it.
                 let past = land + 0.2;
                 let end = |outer: bool| self.divider_fit.max(if lip && outer { past } else { 0.0 });
-                let (ya, yb) = (y0 + end(i == 0), y1 - end(i == rows.len() - 1));
+                let near = if card.is_some() && i == 0 { HOLDER - t + 0.2 } else { end(i == 0) };
+                let (ya, yb) = (y0 + near, y1 - end(i == rows.len() - 1));
                 // The bottom edge follows a sloped floor.
                 let rise = if slope > 0.0 {
                     ((y1 - y0) * deg(slope).tan()).min(top - floor - 2.0)
@@ -818,8 +1109,19 @@ impl Bin {
                     [ya, bottom(ya) + c],
                 ]);
                 let xs = self.guide_x(iw);
+                let plate = prism(Axis::X, -self.divider / 2.0, self.divider, l);
                 let node = Node::At {
-                    item: Box::new(prism(Axis::X, -self.divider / 2.0, self.divider, l)),
+                    item: Box::new(match &low {
+                        // The plate is drawn from the floor up, so the cut comes down to it.
+                        Some(f) => cut(
+                            plate,
+                            vec![Node::At {
+                                item: Box::new(f.cut(w, d)),
+                                at: vec![[0.0, 0.0, -floor - 0.01]],
+                            }],
+                        ),
+                        None => plate,
+                    }),
                     at: vec![[xs[0], 0.0, floor + 0.01]],
                 };
                 parts.push(Part {
@@ -829,11 +1131,45 @@ impl Bin {
                     copies: xs[1..].iter().map(|x| [x - xs[0], 0.0, 0.0]).collect(),
                     node,
                     color: None,
+                    bed: None,
+                    motion: None,
                 });
             }
         }
+        if let Some((cw, zs)) = card {
+            let (y, tall) = (FRAME - d / 2.0 + (SLOT - CARD) / 2.0, low.as_ref().map_or(h, |f| f.h) - zs - 0.3);
+            let mut all = vec![bar(-cw / 2.0, y, zs + 0.1, cw / 2.0, y + CARD, zs + tall)];
+            let s = self.card_text.trim();
+            if let Some(first) = text::layout(s, 10.0).filter(|_| !s.is_empty()) {
+                let cap = (10.0 * (tall - 3.4) / first.tall).min(10.0 * (cw - 7.0) / first.width).min(10.0);
+                if cap < 2.0 {
+                    notes.push(warn("The label card’s text is too long to fit, so the card is blank."));
+                } else if let Some(t) = text::layout(s, cap) {
+                    if cap < 3.0 {
+                        notes.push(warn(format!("The label card’s text is only {} tall. Under 3 mm rarely prints cleanly.", both(cap))));
+                    }
+                    all.push(Node::Place {
+                        item: Box::new(t.solid(0.0, 0.0, 0.0, 1.0)),
+                        // Stands 0.7 mm proud of the card, still inside the front.
+                        m: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, y + 0.3, 0.0, 1.0, 0.0, zs + (tall + 1.6) / 2.0],
+                    });
+                }
+            }
+            parts.push(Part {
+                name: "Label card".into(),
+                role: "card",
+                count: 1,
+                copies: vec![],
+                node: fuse(all),
+                color: None,
+                bed: None,
+                motion: None,
+            });
+        }
         if self.lid != "none" {
-            if lip {
+            if self.open_front {
+                notes.push(warn("A bin with an open front can’t take a lid."));
+            } else if lip {
                 parts.push(Part {
                     name: "Lid".into(),
                     role: "lid",
@@ -841,6 +1177,8 @@ impl Bin {
                     copies: vec![],
                     node: self.lid_node(w, d, h),
                     color: None,
+                    bed: None,
+                    motion: None,
                 });
             } else {
                 notes.push(warn("A lid needs the stacking lip to sit in. Turn the lip on."));
@@ -853,6 +1191,90 @@ impl Bin {
             swap,
             body: (floor + 1.0, body_top),
         })
+    }
+
+    /// Sizes of the open front.
+    #[allow(clippy::too_many_arguments)]
+    fn low_front(&self, d: f64, h: f64, rim: f64, floor: f64, land: f64, notes: &mut Vec<Note>) -> Result<Front, String> {
+        let lowest = floor + 3.0;
+        let most = h - land - 6.0;
+        if most < lowest + 1.0 || d < 40.0 {
+            return Err("An open front needs a taller or deeper bin.".into());
+        }
+        let auto = floor + (h - floor) * 0.35;
+        let auto = if self.card { auto.max(self.base.z0() + 15.0) } else { auto };
+        let fh = if self.front_h > 0.0 { self.front_h } else { auto }.clamp(lowest, most);
+        if self.front_h > 0.0 && (fh - self.front_h).abs() > 0.05 {
+            notes.push(info(format!("The front height was held to {}.", both(fh))));
+        }
+        let from = 4.0f64.max(R_OUT + 0.5) - d / 2.0;
+        // One cell, so a bin one row shallower sits fully on the rim behind.
+        let auto = if self.base.grid() { self.base.pitch } else { 45.0 }.min(d * 0.55);
+        let run = if self.front_run > 0.0 { self.front_run } else { auto }.clamp(10.0, d - 12.0);
+        if self.front_run > 0.0 && (run - self.front_run).abs() > 0.05 {
+            notes.push(info(format!("The opening was held to {} deep.", both(run))));
+        }
+        if self.base.grid() && rim > 0.0 {
+            let cells = ((d - run) / self.base.pitch + 0.05).floor();
+            if cells >= 1.0 {
+                notes.push(info(format!(
+                    "Stack bins as wide as this one and up to {cells} {} deep on it, lined up at the back.",
+                    if cells > 1.0 { "cells" } else { "cell" }
+                )));
+            }
+        }
+        Ok(Front {
+            h: fh,
+            from,
+            to: run - d / 2.0,
+            top: h + rim,
+        })
+    }
+
+    /// Width of the label card, and where it stands.
+    fn card_size(&self, w: f64, f: &Front, z0: f64, notes: &mut Vec<Note>) -> Option<(f64, f64)> {
+        let (cw, tall) = ((w - 2.0 * R_OUT - 4.0).min(80.0), (f.h - z0 - 1.2).min(14.0));
+        if cw < 20.0 || tall < 7.5 {
+            notes.push(warn("There is no room for the label card. Make the front higher or the bin wider."));
+            return None;
+        }
+        Some((cw, f.h - tall))
+    }
+
+    /// Upright grooves around the outside, for grip.
+    #[allow(clippy::too_many_arguments)]
+    fn grooves(&self, w: f64, d: f64, lo: f64, hi: f64, plain: bool, tools: &mut Vec<Node>, notes: &mut Vec<Note>) {
+        const DEEP: f64 = 0.5;
+        if self.vents {
+            notes.push(info("The vents take the place of the grip grooves."));
+            return;
+        }
+        if self.wall < DEEP + 0.7 || hi - lo < 6.0 {
+            notes.push(warn("Grip grooves need walls at least 1.2 mm thick and a taller bin."));
+            return;
+        }
+        for side in 0..4 {
+            // Grooves would run into a cutout, or spoil what is written in front.
+            if (side == 0 && plain) || (self.cutouts[side] && !(self.open_front && side != 1)) {
+                continue;
+            }
+            let len = if side < 2 { w } else { d };
+            let n = ((len - 2.0 * (R_OUT + 1.5)) / 5.0).floor();
+            if n < 1.0 {
+                continue;
+            }
+            let out = if side < 2 { d } else { w } / 2.0;
+            let v = |u: f64, k: f64| if side < 2 { [u, k] } else { [k, u] };
+            let sign = if side % 2 == 0 { -1.0 } else { 1.0 };
+            let l = Loop::poly(&[v(-1.4, sign * (out + 0.4)), v(1.4, sign * (out + 0.4)), v(0.5, sign * (out - DEEP)), v(-0.5, sign * (out - DEEP))]);
+            tools.push(Node::At {
+                item: Box::new(prism(Axis::Z, lo, hi - lo, l)),
+                at: (0..=n as i64)
+                    .map(|i| (i as f64 - n / 2.0) * 5.0)
+                    .map(|u| if side < 2 { [u, 0.0, 0.0] } else { [0.0, u, 0.0] })
+                    .collect(),
+            });
+        }
     }
 
     /// The joined compartments that make sense: inside the bin, and clear of each other.
@@ -874,11 +1296,15 @@ impl Bin {
         if s.is_empty() {
             return None;
         }
+        if self.card && self.open_front {
+            notes.push(info("The label card takes the place of the front text."));
+            return None;
+        }
         if self.wall < FRONT + 0.4 {
             notes.push(warn("The front text needs walls at least 0.8 mm thick, so it was left off."));
             return None;
         }
-        let hi = if self.cutouts[0] {
+        let hi = if self.cutouts[0] && !self.open_front {
             hi.min(top - self.cutout_depth.max(3.0) - 1.0)
         } else {
             hi
@@ -974,7 +1400,11 @@ impl Bin {
     #[allow(clippy::too_many_arguments)]
     fn cutouts(&self, w: f64, d: f64, floor: f64, top: f64, tab: bool, tools: &mut Vec<Node>, notes: &mut Vec<Note>) {
         for (i, on) in self.cutouts.iter().enumerate() {
-            if !on {
+            if !on || (i == 0 && self.open_front) {
+                continue;
+            }
+            if i > 1 && self.open_front {
+                notes.push(info("Side cutouts are off, because the open front already lowers the sides."));
                 continue;
             }
             let side = if i < 2 { w } else { d };
@@ -1020,6 +1450,7 @@ impl Bin {
         hi: f64,
         hi_back: f64,
         scoop: bool,
+        low: Option<&Front>,
         tools: &mut Vec<Node>,
         notes: &mut Vec<Note>,
     ) {
@@ -1028,7 +1459,7 @@ impl Bin {
         let (px, pz) = (s + web, (s + web) * 0.75f64.sqrt());
         let before = tools.len();
         for side in 0..4 {
-            if side == 0 && (scoop || !self.front.trim().is_empty()) {
+            if side == 0 && (scoop || low.is_some() || !self.front.trim().is_empty()) {
                 continue;
             }
             let hi = if side == 1 { hi_back } else { hi };
@@ -1038,7 +1469,7 @@ impl Bin {
                 continue;
             }
             let edges: Vec<f64> = spans.windows(2).map(|e| (e[0].1 + e[1].0) / 2.0).collect();
-            let cut = self.cutouts[side].then(|| (len * self.cutout_width / 2.0 + 1.5, hi + 10.0 - self.cutout_depth));
+            let cut = (self.cutouts[side] && (side < 2 || low.is_none())).then(|| (len * self.cutout_width / 2.0 + 1.5, hi + 10.0 - self.cutout_depth));
             let mut at = vec![];
             for iz in 0..=(nz as i64) {
                 let z = lo + r + iz as f64 * pz + (hi - lo - 2.0 * r - nz * pz) / 2.0;
@@ -1049,6 +1480,7 @@ impl Bin {
                     let u = i * px;
                     let clear = edges.iter().all(|e| (u - e).abs() > s / 2.0 + self.divider / 2.0 + 0.8)
                         && cut.is_none_or(|(cu, cz)| u.abs() > cu + s / 2.0 || z + r + 7.0 < cz)
+                        && (side < 2 || low.is_none_or(|f| f.at(u - s / 2.0) > z + r + 3.0))
                         && u.abs() + s / 2.0 <= len / 2.0 - R_OUT - 1.0;
                     if clear {
                         at.push(if side < 2 { [u, 0.0, z] } else { [0.0, u, z] });
@@ -1149,6 +1581,26 @@ mod tests {
         };
         // The second cuts into the first, the fourth is outside, and the last is one cell.
         assert_eq!(b.joined(4, 2), [[0, 0, 1, 0], [2, 1, 3, 1]]);
+    }
+
+    #[test]
+    fn a_bin_one_row_shallower_rests_on_an_open_front() {
+        let b = Bin { open_front: true, card: true, card_text: "M4 NUTS".into(), nx: 2.0, ny: 3.0, units: 9.0, tab: "none".into(), ..Bin::default() };
+        let o = b.build().unwrap();
+        assert!(o.parts.iter().any(|p| p.role == "card"));
+        assert!(o.notes.iter().any(|n| n.text.contains("up to 2 cells deep")), "{:?}", o.notes);
+        // Its height is still the full height, measured at the back.
+        assert_eq!(o.size[2], 63.0 + LIP);
+    }
+
+    #[test]
+    fn a_slotted_tray_holds_the_plates_it_is_given() {
+        let b = Bin { slots: true, nx: 2.0, ny: 4.0, cols: vec![1.0, 1.0], plates: vec!["1/4, 5/16, 3/8".into(), ",,".into()], ..Bin::default() };
+        let o = b.build().unwrap();
+        assert_eq!(o.parts.iter().filter(|p| p.role == "plate").count(), 6);
+        // 80 of them can't all have a slot, and the app must say so.
+        let many = Bin { plates: vec![",".repeat(79)], ..b };
+        assert!(many.build().unwrap().notes.iter().any(|n| n.text.contains("80 plates")));
     }
 
     #[test]

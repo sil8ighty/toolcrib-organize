@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
-import type { MeshData, P2, P3, Rect, Shown } from './engine/types.ts'
+import type { MeshData, Motion, P2, P3, Rect, Shown } from './engine/types.ts'
 
 export interface ViewOptions { tools: boolean; edges: boolean; section: boolean; sizes: boolean }
 export interface Pose { x: number; y: number; z: number; turn: number; w: number; d: number }
@@ -239,7 +239,8 @@ export class Viewport {
       m.position.set(c[0], c[1], c[2] + (s.role === 'lid' && !guess ? 22 : 0))
       out.add(m)
       const e = s.role !== 'tool' && s.role !== 'label' && this.#edges(s, guess)
-      if (e) { const l = new T.LineSegments(e, new T.LineBasicMaterial({ transparent: true })); l.position.copy(m.position); l.userData = { role: 'edge' }; out.add(l) }
+      if (s.motion) m.userData.travel = { ...s.motion, from: m.position.clone() }
+      if (e) { const l = new T.LineSegments(e, new T.LineBasicMaterial({ transparent: true })); l.position.copy(m.position); l.userData = { role: 'edge', travel: m.userData.travel }; out.add(l) }
     }
     return out
   }
@@ -261,6 +262,18 @@ export class Viewport {
     this.#group.position.set(0, 0, 0)
     const alone = this.#make(shown, undefined, guess); alone.userData.id = ALONE
     this.#swap([alone], new Set(shown.map(s => s.mesh)), size)
+  }
+
+  /** Moves the parts of a box to where they are when it is this far open, from 0 to 1. */
+  open(by: number) {
+    this.#group.traverse(o => {
+      const m = o.userData.travel as (Motion & { from: T.Vector3 }) | undefined
+      if (!m) return
+      const k = Math.min(1, Math.max(0, (by - m.span[0]) / (m.span[1] - m.span[0]))), at = new T.Vector3(...m.at)
+      o.quaternion.setFromAxisAngle(m.axis === 'x' ? new T.Vector3(1, 0, 0) : new T.Vector3(0, 0, 1), m.turn * k * Math.PI / 180)
+      o.position.copy(m.from).sub(at).applyQuaternion(o.quaternion).add(at); o.position.z += m.rise * k
+    })
+    this.#draw()
   }
 
   /** A drawer and everything standing in it. */
@@ -299,7 +312,7 @@ export class Viewport {
         const wrong = held ? held === 'bad' : id && this.#bad.has(id)
         o.visible = !tool || this.#opt.tools
         m.color.set(on ? (d ? 0x9cc3dd : 0x3b7ba0) : tool ? (d ? 0x9ba0a6 : 0x9aa1a8) : wrong ? (d ? 0xd9776f : 0xe08a83) : id && id === this.#id ? (d ? 0x7fa9c4 : 0x8fb9d1)
-          : role === 'label' ? 0x457b9d : role === 'rim' ? o.userData.color ?? 0xe8702a : role === 'foam' ? o.userData.color ?? 0x2a2c30 : role === 'lid' || role === 'divider' ? (d ? 0x8f98a3 : 0xc3ccd4) : role === 'plate' ? (d ? 0x7c828b : 0xb4bcc5) : d ? 0xb4b9c0 : 0xe4e7ea)
+          : role === 'label' ? 0x457b9d : role === 'rim' ? o.userData.color ?? 0xe8702a : role === 'foam' ? o.userData.color ?? 0x2a2c30 : role === 'lid' || role === 'divider' || role === 'part' ? (d ? 0x8f98a3 : 0xc3ccd4) : role === 'plate' ? (d ? 0x7c828b : 0xb4bcc5) : d ? 0xb4b9c0 : 0xe4e7ea)
         m.metalness = tool ? 0.85 : 0; m.roughness = tool ? 0.34 : role === 'foam' ? 0.95 : 0.72
         const side = this.#opt.section ? T.DoubleSide : T.FrontSide
         if (m.side !== side) m.needsUpdate = true
