@@ -1,0 +1,773 @@
+//! Boxes that close: a screw-top canister, a tip-out bin and a hinged case.
+//! Every part is built where it sits when the box is closed.
+
+use crate::bounds;
+use crate::recipe::*;
+use crate::text;
+use crate::units::both;
+use serde::{Deserialize, Serialize};
+use std::f64::consts::{PI, SQRT_2};
+
+/// Lid up, bed down.
+const OVER: [f64; 9] = [1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, -1.0];
+/// Standing on its back.
+const BACK: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0];
+/// Standing on its left end.
+const SIDE: [f64; 9] = [0.0, 0.0, -1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0];
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Boxed {
+    /// "canister", "tipout" or "case"
+    pub shape: String,
+    pub canister: Canister,
+    pub tipout: TipOut,
+    pub case: Case,
+}
+
+impl Default for Boxed {
+    fn default() -> Self {
+        Boxed {
+            shape: "canister".into(),
+            canister: Canister::default(),
+            tipout: TipOut::default(),
+            case: Case::default(),
+        }
+    }
+}
+
+pub struct Made {
+    pub parts: Vec<Part>,
+    pub size: [f64; 3],
+    /// Left, front, right and back limits.
+    pub reach: [f64; 4],
+    pub notes: Vec<Note>,
+}
+
+impl Boxed {
+    pub fn build(&self) -> Result<Made, String> {
+        let (parts, notes) = match self.shape.as_str() {
+            "tipout" => self.tipout.build()?,
+            "case" => self.case.build()?,
+            _ => self.canister.build()?,
+        };
+        let [lo, hi] = parts.iter().fold(bounds::EMPTY, |b, p| bounds::join(b, bounds::of(&p.node)));
+        Ok(Made { parts, size: [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]], reach: [lo[0], lo[1], hi[0], hi[1]], notes })
+    }
+}
+
+fn part(name: &str, role: &'static str, node: Node, bed: Option<[f64; 9]>, motion: Option<Motion>) -> Part {
+    Part {
+        name: name.into(),
+        role,
+        count: 1,
+        copies: vec![],
+        node,
+        color: None,
+        bed,
+        motion,
+    }
+}
+
+fn finite(all: &[f64]) -> Result<(), String> {
+    if all.iter().all(|v| v.is_finite()) { Ok(()) } else { Err("A size is not a number".into()) }
+}
+
+/// Letters no larger than asked that fit in w by h, or nothing.
+fn letters(s: &str, size: f64, w: f64, h: f64, notes: &mut Vec<Note>) -> Option<text::Text> {
+    let t = text::layout(s.trim(), 10.0)?;
+    let cap = size.min(10.0 * w / t.width).min(10.0 * h / t.tall);
+    if cap < 2.0 {
+        notes.push(warn(format!("There is no room for the text \"{}\".", s.trim())));
+        return None;
+    }
+    if cap < 3.0 {
+        notes.push(warn(format!("The text \"{}\" is only {} tall. Under 3 mm rarely prints cleanly.", s.trim(), both(cap))));
+    } else if cap + 0.05 < size {
+        notes.push(info(format!("The text \"{}\" is {} tall, the most that fits.", s.trim(), both(cap))));
+    }
+    text::layout(s.trim(), cap)
+}
+
+/// Depth of letters cut into a lid. They print against the bed.
+const CUT: f64 = 0.6;
+
+// ---------------------------------------------------------------- canister
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Canister {
+    /// Outside, with the lid on.
+    pub across: f64,
+    pub height: f64,
+    pub wall: f64,
+    pub floor: f64,
+    /// Height of the lid, or 0 for just what the thread needs.
+    pub lid: f64,
+    pub pitch: f64,
+    /// Gap between the threads, all around.
+    pub fit: f64,
+    /// Thickness of a flat gasket under the lid, or 0 for none.
+    pub gasket: f64,
+    pub grip: bool,
+    pub text: String,
+    pub text_size: f64,
+}
+
+impl Default for Canister {
+    fn default() -> Self {
+        Canister {
+            across: 80.0,
+            height: 90.0,
+            wall: 2.0,
+            floor: 2.0,
+            lid: 0.0,
+            pitch: 4.0,
+            fit: 0.3,
+            gasket: 0.0,
+            grip: true,
+            text: String::new(),
+            text_size: 9.0,
+        }
+    }
+}
+
+/// Plain neck under the thread.
+const START: f64 = 1.0;
+const TURNS: f64 = 2.5;
+
+impl Canister {
+    fn build(&self) -> Result<(Vec<Part>, Vec<Note>), String> {
+        finite(&[self.across, self.height, self.wall, self.floor, self.lid, self.pitch, self.fit, self.gasket, self.text_size])?;
+        let mut notes = vec![];
+        let (r, h) = (self.across.clamp(30.0, 400.0) / 2.0, self.height.clamp(20.0, 400.0));
+        let (wall, floor) = (self.wall.clamp(1.2, 6.0), self.floor.clamp(1.0, 8.0));
+        let (pitch, fit, gasket) = (self.pitch.clamp(2.5, 6.0), self.fit.clamp(0.1, 0.8), self.gasket.clamp(0.0, 4.0));
+        // Flanks at 45 degrees print without support, on the neck and in the lid.
+        let deep = 0.3 * pitch;
+        let crest = r - wall.max(2.0) - fit;
+        let bore = crest - deep - 1.6;
+        let neck = TURNS * pitch + START;
+        // A gasket is squeezed to about four fifths.
+        let gap = if gasket > 0.0 { (gasket * 0.8).max(0.3) } else { 0.3 };
+        let least = neck + gap + floor.max(1.6);
+        let lid = if self.lid <= 0.0 { least } else { self.lid.max(least) };
+        if self.lid > 0.0 && self.lid + 0.05 < least {
+            notes.push(info(format!("The lid is {} tall, the least this thread needs.", both(least))));
+        }
+        let (zs, c) = (h - lid, 1.0);
+        if zs < floor + 5.0 {
+            return Err(format!("With this lid the canister must be at least {} tall.", both(lid + floor + 5.0)));
+        }
+        let zt = zs + neck;
+        let belly = r - wall;
+        let (low, high) = (zs - 1.0 - (belly - bore), zs - 1.0);
+        let mut line = vec![[0.0, 0.0], [r - c, 0.0], [r, c], [r, zs - 0.4], [r - 0.4, zs], [crest, zs]];
+        line.extend([[crest, zt - deep - 0.3], [crest - deep - 0.3, zt], [bore, zt]]);
+        // The inside narrows to the neck at 45 degrees where there is height for it.
+        let side = if belly - bore > 0.2 && low > floor + 3.0 {
+            line.extend([[bore, high], [belly, low]]);
+            belly
+        } else {
+            bore
+        };
+        line.extend([[side, floor + 1.5], [side - 1.5, floor], [0.0, floor]]);
+        let turned = |pts: &[P2]| Node::Turn { x: 0.0, y: 0.0, outline: Loop::poly(pts) };
+        let groove = |r: f64, root: f64, narrow: f64, z: f64, top: f64, at: f64| Node::Thread {
+            x: 0.0,
+            y: 0.0,
+            z,
+            h: top - z,
+            r,
+            root,
+            wide: narrow + deep,
+            narrow,
+            pitch,
+            at,
+        };
+        let body = cut(turned(&line), vec![groove(crest, crest - deep, 0.1 * pitch, zs + START, zt + 1.0, zs)]);
+
+        let (root, tip, room) = (crest + fit, crest - deep + fit, crest + fit + 0.2);
+        let (zc, zr) = (zt + gap, zt + 0.1);
+        let (z0, z1) = (zs + START + 0.5, zr - (room - tip));
+        let shell = [
+            [room, zs],
+            [r - 0.4, zs],
+            [r, zs + 0.4],
+            [r, h - c],
+            [r - c, h],
+            [0.0, h],
+            [0.0, h - floor.max(1.6)],
+            [room, h - floor.max(1.6)],
+            [room, zr],
+            [tip, z1],
+            [tip, z0 + room - tip],
+            [room, z0],
+        ];
+        debug_assert!(h - floor.max(1.6) >= zc - 1e-6);
+        // Wider by the gap along the axis too, so the flanks stay clear by `fit`.
+        let mut tools = vec![groove(tip, root, 0.1 * pitch + fit * (SQRT_2 - 1.0), zs + 0.5, zr + 0.3, zs + pitch / 2.0)];
+        if self.grip {
+            // Fewer and wider on a big lid, all equally deep.
+            let n = (2.0 * PI * r / 8.0).round().min(36.0);
+            let g = (2.0 * PI * r / n * 0.19).max(1.5);
+            let q = r + g - 0.9;
+            let at = (0..n as usize).map(|i| 2.0 * PI * i as f64 / n).map(|a| [q * a.cos(), q * a.sin(), 0.0]).collect();
+            tools.push(Node::At { item: Box::new(cyl(0.0, 0.0, zs - 1.0, g, lid + 2.0)), at });
+        }
+        if let Some(t) = letters(&self.text, self.text_size, 1.5 * r, 0.9 * r, &mut notes) {
+            tools.push(t.solid(0.0, 0.0, h - CUT, CUT + 1.0));
+        }
+        let lift = neck + 2.0;
+        let lid_part = part(
+            "Lid",
+            "part",
+            cut(turned(&shell), tools),
+            Some(OVER),
+            Some(Motion { at: [0.0, 0.0, zs], axis: Axis::Z, turn: 360.0 * lift / pitch, rise: lift, span: [0.0, 1.0] }),
+        );
+        notes.push(info(format!("Opening is {} across. Lids fit every canister as wide as this one with the same walls, thread and gap.", both(2.0 * bore))));
+        if gasket > 0.0 {
+            if h - floor.max(1.6) > zc + 0.05 {
+                notes.push(warn("A gasket only seals under a lid of automatic height."));
+            } else {
+                notes.push(info(format!(
+                    "Cut the gasket {} thick, {} outside and {} inside.",
+                    both(gasket),
+                    both(2.0 * (room - 0.3)),
+                    both(2.0 * bore)
+                )));
+            }
+        }
+        Ok((vec![part("Canister", "print", body, None, None), lid_part], notes))
+    }
+}
+
+// ---------------------------------------------------------------- tip-out bin
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TipOut {
+    /// Outside of the housing.
+    pub width: f64,
+    pub depth: f64,
+    pub height: f64,
+    pub wall: f64,
+    /// How far the bucket tips before it stops.
+    pub tip: f64,
+    pub cells: usize,
+    /// Rails underneath that slide into the roof of the one below.
+    pub join: bool,
+    /// Screw holes in the back.
+    pub mount: bool,
+    pub text: String,
+    pub text_size: f64,
+}
+
+impl Default for TipOut {
+    fn default() -> Self {
+        TipOut {
+            width: 125.5,
+            depth: 83.5,
+            height: 80.0,
+            wall: 1.6,
+            tip: 40.0,
+            cells: 1,
+            join: true,
+            mount: false,
+            text: String::new(),
+            text_size: 9.0,
+        }
+    }
+}
+
+const RAIL: f64 = 2.2;
+/// Pivot pin, its gap, and how far the pivot is from the bucket's front and bottom.
+const PIN: f64 = 4.0;
+const PIN_GAP: f64 = 0.3;
+const PIVOT: f64 = 7.0;
+/// Lifting the bucket this far frees the pins.
+const LIFT: f64 = 4.0;
+const UNDER: f64 = 0.5;
+const BESIDE: f64 = 0.6;
+/// Air between the bucket and the ceiling as it swings.
+const SWING: f64 = 0.3;
+const CHEEK: f64 = 3.2;
+
+impl TipOut {
+    fn build(&self) -> Result<(Vec<Part>, Vec<Note>), String> {
+        finite(&[self.width, self.depth, self.height, self.wall, self.tip, self.text_size])?;
+        let mut notes = vec![];
+        let (w, d, h) = (self.width.clamp(40.0, 400.0), self.depth.clamp(40.0, 400.0), self.height.clamp(40.0, 400.0));
+        let t = self.wall.clamp(1.2, 4.0);
+        let (feet, under, roof, back) = if self.join { (RAIL, 2.4, 4.2, 2.4) } else { (0.0, 2.4, 2.4, 2.4) };
+        let front = -d / 2.0;
+        // The pivot. Everything about the bucket is measured from it.
+        let (py, pz) = (front + PIVOT, feet + under + UNDER + PIVOT);
+        let ceiling = h - roof - pz;
+        let l = d - PIVOT - back - 0.8;
+        if ceiling < LIFT + 14.0 {
+            return Err(format!("A tip-out bin must be at least {} tall.", both(h + LIFT + 14.0 - ceiling)));
+        }
+        let top = ceiling - LIFT - 0.5;
+        // The bucket stops when the slope at its back lies flat on the ceiling, or
+        // on a bar under the ceiling when the bin is too tall for that.
+        let asked = self.tip.clamp(10.0, 60.0);
+        let shape = |deg: f64| {
+            let (s, c) = deg.to_radians().sin_cos();
+            // Enough of the slope must lie behind the pivot to be caught.
+            let most = (l - (14.0 + 0.05 * ceiling) * c) / s;
+            let reach = (ceiling - SWING).min(most);
+            let rear = (reach - l * s) / c;
+            (reach, rear, s, c)
+        };
+        let mut deg = asked;
+        while deg >= 10.0 && shape(deg).1 < 9.0 {
+            deg -= 1.0;
+        }
+        if deg < 10.0 {
+            return Err("This is too deep for its height, so the bucket can't tip. Make it taller or less deep.".into());
+        }
+        if deg + 0.5 < asked {
+            notes.push(info(format!("The bucket tips {deg:.0} degrees, the most for this depth and height.")));
+        }
+        let (reach, rear, s, c) = shape(deg);
+        let bar = reach + SWING < ceiling - 0.01;
+        let sides = top.min(reach + SWING - LIFT - 0.5);
+        // Seen from the right: up the front, back along the top, down to the rear.
+        let mut segs = vec![Seg::Line([-PIVOT, sides])];
+        if reach * c >= sides {
+            segs.push(Seg::Line([(reach - sides * c) / s, sides]));
+        } else {
+            let from = (reach * reach - sides * sides).sqrt();
+            let mid = (from.atan2(sides) + deg.to_radians()) / 2.0;
+            segs.push(Seg::Line([from, sides]));
+            segs.push(Seg::Arc([reach * mid.sin(), reach * mid.cos()], [reach * s, reach * c]));
+        }
+        let rear = rear.min(sides);
+        segs.push(Seg::Line([l, rear]));
+        segs.push(Seg::Line([l, -PIVOT]));
+        let toe = 0.3 * PIVOT;
+        segs.push(Seg::Line([-toe, -PIVOT]));
+        segs.push(Seg::Line([-PIVOT, -toe]));
+        let place = |l: Loop| {
+            let m = |p: P2| [p[0] + py, p[1] + pz];
+            Loop {
+                start: m(l.start),
+                segs: l
+                    .segs
+                    .into_iter()
+                    .map(|s| match s {
+                        Seg::Line(p) => Seg::Line(m(p)),
+                        Seg::Arc(a, b) => Seg::Arc(m(a), m(b)),
+                    })
+                    .collect(),
+            }
+        };
+        let along = |x0: f64, x1: f64, l: Loop| prism(Axis::X, x0, x1 - x0, place(l));
+
+        let inside = w - 2.0 * CHEEK;
+        let bw = inside - 2.0 * BESIDE;
+        let shell = along(-bw / 2.0, bw / 2.0, Loop { start: [-PIVOT, -toe], segs });
+        let cells = self.cells.clamp(1, 12);
+        let each = (bw - (cells as f64 + 1.0) * t) / cells as f64;
+        if each < 8.0 {
+            return Err("There are too many compartments for this width.".into());
+        }
+        let (fy, fz) = (-PIVOT + t, -PIVOT + t);
+        // The sloped toe keeps the same wall.
+        let k = -(PIVOT + toe) + t * SQRT_2;
+        let hollow = Loop::poly(&[[fy, top + 9.0], [fy, k - fy], [k - fz, fz], [l - t, fz], [l - t, top + 9.0]]);
+        let hollows = (0..cells)
+            .map(|i| {
+                let x = -bw / 2.0 + t + i as f64 * (each + t);
+                along(x, x + each, hollow.clone())
+            })
+            .collect();
+        let mut all = vec![cut(shell, hollows)];
+        if top > sides + 0.01 {
+            all.push(along(-bw / 2.0, bw / 2.0, Loop::poly(&[[-PIVOT, sides - 1.0], [-PIVOT + t, sides - 1.0], [-PIVOT + t, top], [-PIVOT, top]])));
+        }
+        // A lip to pull, held up by a slope that needs no support.
+        let pull = (bw - 8.0).min(60.0);
+        let lip = 8.0;
+        all.push(along(
+            -pull / 2.0,
+            pull / 2.0,
+            Loop::poly(&[[-PIVOT + 0.6, top], [-PIVOT - lip, top], [-PIVOT - lip, top - 1.6], [-PIVOT, top - 1.6 - lip], [-PIVOT + 0.6, top - 1.6 - lip]]),
+        ));
+        for side in [-1.0, 1.0] {
+            // Straight past the gap, then a point at 45 degrees.
+            let (x, a) = (side * (bw / 2.0 - 0.5), BESIDE + 0.5 + 0.4);
+            let pin = Node::Turn {
+                x: 0.0,
+                y: 0.0,
+                outline: Loop::poly(&[[0.0, 0.0], [PIN, 0.0], [PIN, a], [PIN - 1.6, a + 1.6], [0.0, a + 1.6]]),
+            };
+            // Up becomes sideways.
+            all.push(Node::Place {
+                item: Box::new(pin),
+                m: [0.0, 0.0, side, x, 0.0, 1.0, 0.0, py, -side, 0.0, 0.0, pz],
+            });
+        }
+        let room = [-toe + 1.0, top - 1.6 - lip - 1.0];
+        if let Some(l) = letters(&self.text, self.text_size, bw - 6.0, room[1] - room[0], &mut notes) {
+            all.push(Node::Place {
+                item: Box::new(l.solid(0.0, 0.0, -0.3, 0.9)),
+                m: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, front, 0.0, 1.0, 0.0, pz + (room[0] + room[1]) / 2.0],
+            });
+        }
+        let bucket = fuse(all);
+
+        // The housing.
+        let e = 1.0;
+        let (x, z0) = (w / 2.0, feet);
+        let outer = prism(
+            Axis::Y,
+            front,
+            d,
+            Loop::poly(&[[-x + e, z0], [x - e, z0], [x, z0 + e], [x, h - e], [x - e, h], [-x + e, h], [-x, h - e], [-x, z0 + e]]),
+        );
+        let (f, b, lo) = (-PIVOT - 1.0, d - PIVOT - back, -PIVOT - UNDER);
+        let mut hole = vec![[f, lo], [b, lo], [b, ceiling]];
+        if bar {
+            let z = reach + SWING;
+            hole.extend([[10.0, ceiling], [10.0, z], [6.0, z], [6.0, ceiling]]);
+        }
+        hole.push([f, ceiling]);
+        let mut tools = vec![along(-inside / 2.0, inside / 2.0, Loop::poly(&hole))];
+        // Pins come in at the front, over a step, and drop into a round seat.
+        let q = PIN + PIN_GAP;
+        let seat = Loop {
+            start: [f, LIFT - q],
+            segs: vec![
+                Seg::Line([-q, LIFT - q]),
+                Seg::Line([-q, 0.0]),
+                Seg::Arc([0.0, -q], [q, 0.0]),
+                Seg::Line([q, LIFT + q]),
+                Seg::Line([f, LIFT + q]),
+            ],
+        };
+        let slot = 2.3;
+        tools.push(along(-inside / 2.0 - slot, -inside / 2.0 + 1.0, seat.clone()));
+        tools.push(along(inside / 2.0 - 1.0, inside / 2.0 + slot, seat));
+        let mut rails = vec![];
+        if self.join {
+            let g = 0.25;
+            for x in [-w / 4.0, w / 4.0] {
+                rails.push(prism(Axis::Y, front, d, Loop::poly(&[[x - 6.0, 0.0], [x + 6.0, 0.0], [x + 4.0, RAIL], [x + 4.0, RAIL + 1.0], [x - 4.0, RAIL + 1.0], [x - 4.0, RAIL]])));
+                let (a, b, z) = (4.0 + g, 6.0 + g * 1.4, h - RAIL - 0.2);
+                tools.push(prism(Axis::Y, front - 1.0, d + 2.0, Loop::poly(&[[x - b, z], [x + b, z], [x + a, h], [x + a, h + 1.0], [x - a, h + 1.0], [x - a, h]])));
+            }
+            notes.push(info(format!("Slide one onto another from the front. Each adds {} to the height.", both(h - RAIL))));
+        }
+        if self.mount {
+            let z = pz + ceiling - 9.0;
+            for x in [-w / 4.0, w / 4.0] {
+                // Up becomes backward. The head sits flush.
+                let hole = Node::Turn {
+                    x: 0.0,
+                    y: 0.0,
+                    outline: Loop::poly(&[[0.0, -0.5], [4.6, -0.5], [4.6, 0.0], [2.25, 2.0], [2.25, back + 1.0], [0.0, back + 1.0]]),
+                };
+                tools.push(Node::Place { item: Box::new(hole), m: [1.0, 0.0, 0.0, x, 0.0, 0.0, 1.0, d / 2.0 - back, 0.0, -1.0, 0.0, z] });
+            }
+            notes.push(info("The two holes in the back take countersunk 4 mm (#8) screws."));
+        }
+        // Rails join a body whose roof is already cut.
+        let housing = if rails.is_empty() { cut(outer, tools) } else { rails.insert(0, cut(outer, tools)); fuse(rails) };
+        notes.push(info(format!("To take the bucket out, close it, lift it {} and pull.", both(LIFT))));
+        Ok((
+            vec![
+                part("Housing", "print", housing, Some(BACK), None),
+                part("Bucket", "part", bucket, None, Some(Motion { at: [0.0, py, pz], axis: Axis::X, turn: deg, rise: 0.0, span: [0.0, 1.0] })),
+            ],
+            notes,
+        ))
+    }
+}
+
+// ---------------------------------------------------------------- hinged case
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Case {
+    /// Inside, closed.
+    pub width: f64,
+    pub depth: f64,
+    /// Inside heights of the base and the lid.
+    pub base: f64,
+    pub lid: f64,
+    pub wall: f64,
+    pub floor: f64,
+    pub corner: f64,
+    pub cols: usize,
+    pub rows: usize,
+    /// Length of the M3 screws in the hinges and latches.
+    pub screw: f64,
+    /// How hard the latch snaps, as the height of its step.
+    pub snap: f64,
+    pub text: String,
+    pub text_size: f64,
+}
+
+impl Default for Case {
+    fn default() -> Self {
+        Case {
+            width: 160.0,
+            depth: 100.0,
+            base: 35.0,
+            lid: 15.0,
+            wall: 3.0,
+            floor: 2.0,
+            corner: 8.0,
+            cols: 1,
+            rows: 1,
+            screw: 30.0,
+            snap: 0.3,
+            text: String::new(),
+            text_size: 12.0,
+        }
+    }
+}
+
+/// From the wall to the middle of a screw, and the round around the screw.
+const OUT: f64 = 5.0;
+const EYE: f64 = 4.6;
+/// The latch turns this far below the split, and holds this far above it.
+const LOW: f64 = 9.0;
+const HOLD: f64 = 5.0;
+/// Between parts on one screw.
+const PLAY: f64 = 0.35;
+/// The step around the rim.
+const STEP: f64 = 2.0;
+
+impl Case {
+    fn build(&self) -> Result<(Vec<Part>, Vec<Note>), String> {
+        finite(&[self.width, self.depth, self.base, self.lid, self.wall, self.floor, self.corner, self.screw, self.snap, self.text_size])?;
+        let mut notes = vec![];
+        let (t, floor) = (self.wall.clamp(2.4, 6.0), self.floor.clamp(1.2, 6.0));
+        let screw = self.screw.clamp(20.0, 40.0);
+        // Head and nut sit in the ends, and the screw stops inside the nut.
+        let long = screw + 3.4;
+        let (iw, id) = (self.width.clamp(30.0, 400.0), self.depth.clamp(30.0, 400.0));
+        let (w, d) = (iw + 2.0 * t, id + 2.0 * t);
+        if w < long + 4.0 {
+            return Err(format!("With {screw:.0} mm screws the inside must be at least {} wide.", both(long + 4.0 - 2.0 * t)));
+        }
+        let (base, lid) = (self.base.clamp(5.0, 300.0).max(22.0 - floor), self.lid.clamp(1.0, 300.0).max(12.5 - floor));
+        if base > self.base + 0.01 {
+            notes.push(info(format!("The base is {} deep inside, the least that holds the latch.", both(base))));
+        }
+        if lid > self.lid + 0.01 {
+            notes.push(info(format!("The lid is {} deep inside, the least that holds the hinge.", both(lid))));
+        }
+        let r = self.corner.clamp(t + 0.5, 40.0).min((w - long) / 2.0).min(d / 2.0 - 1.0).max(1.0);
+        let ri = (r - t).max(0.5);
+        let (split, h) = (floor + base, floor + base + lid + floor);
+        let e = 1.0_f64.min(r - 0.1);
+        let snap = self.snap.clamp(0.0, 0.8);
+
+        // Where hinges and latches go.
+        let at: Vec<f64> = if w > 2.0 * long + 40.0 { let x = w / 2.0 - r - long / 2.0 - 4.0; vec![-x, x] } else { vec![0.0] };
+        let ear = (long * 0.28 * 10.0).round() / 10.0;
+        let (x0, x1) = (-long / 2.0, long / 2.0);
+        let ears = [[x0, x0 + ear], [x1 - ear, x1]];
+        let mid = [x0 + ear + PLAY, x1 - ear - PLAY];
+
+        // An eye on a wall. u is out from the wall and v is up from the screw.
+        // `top` is where its flat side is, and the other side slopes for printing.
+        let eye = |x: [f64; 2], back: bool, z: f64, top: f64, up: bool| {
+            let (s, k) = (if up { -1.0 } else { 1.0 }, EYE * SQRT_2 / 2.0);
+            let m = |u: f64, v: f64| [if back { d / 2.0 + u } else { -d / 2.0 - u }, z + s * v];
+            let web = Loop::poly(&[m(-1.0, top), m(OUT, top), m(OUT + k, -k), m(0.0, -k - (OUT + k)), m(-1.0, -k - (OUT + k))]);
+            let c = m(OUT, 0.0);
+            let round = Loop { start: [c[0] - EYE, c[1]], segs: vec![Seg::Arc([c[0], c[1] - EYE], [c[0] + EYE, c[1]]), Seg::Arc([c[0], c[1] + EYE], [c[0] - EYE, c[1]])] };
+            [prism(Axis::X, x[0], x[1] - x[0], web), prism(Axis::X, x[0], x[1] - x[0], round)]
+        };
+        let sideways = |x: f64, y: f64, z: f64, r: f64, long: f64| Node::Place {
+            item: Box::new(cyl(0.0, 0.0, 0.0, r, long)),
+            m: [0.0, 0.0, 1.0, x, 0.0, 1.0, 0.0, y, -1.0, 0.0, 0.0, z],
+        };
+        let shaft = |x: f64, y: f64, z: f64| {
+            // Screw head at the left, nut at the right.
+            let a = 5.9 / 3.0_f64.sqrt();
+            let hex: Vec<P2> = (0..6).map(|i| (i as f64 * PI / 3.0).sin_cos()).map(|(s, c)| [y + a * c, z + a * s]).collect();
+            [
+                sideways(x + x0 - 1.0, y, z, 1.7, long + 2.0),
+                sideways(x + x0 - 1.0, y, z, 3.1, 4.2),
+                prism(Axis::X, x + x1 - 3.0, 4.0, Loop::poly(&hex)),
+            ]
+        };
+        let shifted = |x: [f64; 2], by: f64| [x[0] + by, x[1] + by];
+        let (hinge, latch) = ([d / 2.0 + OUT, split], [-d / 2.0 - OUT, split - LOW]);
+
+        // Base: rounded box, the step around its rim, eyes, then holes.
+        let half = t / 2.0;
+        let c = |w: f64, d: f64, r: f64| sec(w, d, r, 0.0);
+        let wide = |s: Section, by: f64, z: f64| sec(s.w + 2.0 * by, s.d + 2.0 * by, s.r + by, z);
+        let (out, inn) = (c(w, d, r), c(iw, id, ri));
+        let stack = |secs: Vec<Section>| Node::Stack { x: 0.0, y: 0.0, secs };
+        let mut body = vec![
+            stack(vec![wide(out, -e, 0.0), wide(out, 0.0, e), wide(out, 0.0, split)]),
+            stack(vec![wide(inn, half - 0.15, split - 1.0), wide(inn, half - 0.15, split + STEP)]),
+        ];
+        let mut tools = vec![];
+        for &x in &at {
+            for q in ears {
+                body.extend(eye(shifted(q, x), true, hinge[1], 0.0, false));
+                body.extend(eye(shifted(q, x), false, latch[1], EYE, false));
+            }
+            tools.extend(shaft(x, hinge[0], hinge[1]));
+            tools.extend(shaft(x, latch[0], latch[1]));
+        }
+        let (cols, rows) = (self.cols.clamp(1, 12), self.rows.clamp(1, 12));
+        let inner = 1.6;
+        let (cw, cd) = ((iw - (cols as f64 - 1.0) * inner) / cols as f64, (id - (rows as f64 - 1.0) * inner) / rows as f64);
+        if cw.min(cd) < 8.0 {
+            return Err("There are too many compartments for this size.".into());
+        }
+        let deep = base + STEP + 1.0;
+        let hollow = Node::Pocket { x: 0.0, y: 0.0, z: floor, w: iw, d: id, h: deep, r: ri, rb: 0.0 };
+        let mut walls = vec![];
+        for i in 1..cols {
+            let x = -iw / 2.0 + i as f64 * (cw + inner) - inner / 2.0;
+            walls.push(bar(x - inner / 2.0, -id / 2.0 - 0.5, floor - 0.5, x + inner / 2.0, id / 2.0 + 0.5, split - 0.3));
+        }
+        for i in 1..rows {
+            let y = -id / 2.0 + i as f64 * (cd + inner) - inner / 2.0;
+            walls.push(bar(-iw / 2.0 - 0.5, y - inner / 2.0, floor - 0.5, iw / 2.0 + 0.5, y + inner / 2.0, split - 0.3));
+        }
+        tools.insert(0, hollow);
+        let mut whole = vec![cut(fuse(body), tools)];
+        whole.extend(walls);
+        let base_node = fuse(whole);
+
+        // Lid, with the matching step cut out of it.
+        let mut cap = vec![stack(vec![wide(out, 0.0, split), wide(out, 0.0, h - e), wide(out, -e, h)])];
+        let catch = split + HOLD;
+        let raised = 0.3 + snap;
+        let mut tools = vec![
+            Node::Pocket { x: 0.0, y: 0.0, z: split - 1.0, w: iw, d: id, h: lid + 1.0, r: ri, rb: 0.0 },
+            stack(vec![wide(inn, half + 0.1, split - 1.0), wide(inn, half + 0.1, split + STEP + 0.3)]),
+        ];
+        let front = |u: f64| -d / 2.0 - u;
+        for &x in &at {
+            cap.extend(eye(shifted(mid, x), true, hinge[1], 0.0, true));
+            // The catch: a ledge with a small step at its edge.
+            let l = Loop::poly(&[
+                [front(-1.0), catch - 4.0],
+                [front(2.2), catch - 4.0],
+                [front(3.4), catch - 2.8],
+                [front(3.4), catch + raised],
+                [front(2.6), catch + raised],
+                [front(2.6), catch],
+                [front(1.0), catch],
+                [front(0.0), catch + 1.0],
+                [front(-1.0), catch + 1.0],
+            ]);
+            cap.push(prism(Axis::X, x + mid[0], mid[1] - mid[0], l));
+            tools.extend(shaft(x, hinge[0], hinge[1]).into_iter().take(1));
+        }
+        if let Some(l) = letters(&self.text, self.text_size, w - 2.0 * r.max(6.0), 0.6 * d, &mut notes) {
+            tools.push(l.solid(0.0, 0.0, h - CUT, CUT + 1.0));
+        }
+        let lid_node = cut(fuse(cap), tools);
+
+        // Latch: an eye, a bowed arm that gives a little, and a hook with a finger tab.
+        let z = LOW + HOLD;
+        let over = z + raised + 0.25;
+        let p = |u: f64, v: f64| [-d / 2.0 - u, latch[1] + v];
+        let arm = Loop::poly(&[
+            p(5.0, -1.0),
+            p(9.0, 0.0),
+            p(10.6, 5.0),
+            p(10.6, 9.5),
+            p(8.3, over - 0.6),
+            p(10.8, over + 2.0),
+            p(9.6, over + 3.6),
+            p(6.4, over + 2.4),
+            p(1.2, over + 2.4),
+            p(1.2, z + 0.15),
+            p(2.3, z + 0.15),
+            p(2.35, over),
+            p(5.2, over),
+            p(8.4, 9.0),
+            p(8.4, 5.5),
+            p(6.5, 2.0),
+        ]);
+        let ring = Loop {
+            start: [latch[0] - 4.2, latch[1]],
+            segs: vec![Seg::Arc([latch[0], latch[1] - 4.2], [latch[0] + 4.2, latch[1]]), Seg::Arc([latch[0], latch[1] + 4.2], [latch[0] - 4.2, latch[1]])],
+        };
+        let (n, b) = (at.len(), at[0]);
+        let latch_node = cut(
+            fuse(vec![prism(Axis::X, b + mid[0], mid[1] - mid[0], arm), prism(Axis::X, b + mid[0], mid[1] - mid[0], ring)]),
+            vec![sideways(b + x0, latch[0], latch[1], 1.7, long)],
+        );
+        let mut one = part(
+            "Latch",
+            "part",
+            latch_node,
+            Some(SIDE),
+            Some(Motion { at: [0.0, latch[0], latch[1]], axis: Axis::X, turn: 100.0, rise: 0.0, span: [0.0, 0.35] }),
+        );
+        one.count = n;
+        one.copies = at[1..].iter().map(|x| [x - b, 0.0, 0.0]).collect();
+        notes.push(info(format!(
+            "Needs {} M3 × {screw:.0} screws and {} M3 nuts. Tighten them only until the hinges and latches still turn.",
+            2 * n,
+            2 * n
+        )));
+        Ok((
+            vec![
+                part("Base", "print", base_node, None, None),
+                part(
+                    "Lid",
+                    "part",
+                    lid_node,
+                    Some(OVER),
+                    Some(Motion { at: [0.0, hinge[0], hinge[1]], axis: Axis::X, turn: -110.0, rise: 0.0, span: [0.35, 1.0] }),
+                ),
+                one,
+            ],
+            notes,
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn all(b: &Boxed) -> Made {
+        b.build().unwrap()
+    }
+
+    #[test]
+    fn a_canister_is_the_size_it_was_asked_to_be() {
+        let b = Boxed { canister: Canister { across: 100.0, height: 60.0, ..Canister::default() }, ..Boxed::default() };
+        let s = all(&b).size;
+        assert!((s[0] - 100.0).abs() < 1e-6 && (s[2] - 60.0).abs() < 1e-6, "{s:?}");
+        assert!(Boxed { canister: Canister { height: 20.0, ..Canister::default() }, ..Boxed::default() }.build().is_err());
+    }
+
+    #[test]
+    fn a_deep_low_bucket_tips_less_and_says_so() {
+        let tip = |depth: f64, height: f64| {
+            let m = all(&Boxed { shape: "tipout".into(), tipout: TipOut { depth, height, tip: 45.0, ..TipOut::default() }, ..Boxed::default() });
+            (m.parts[1].motion.as_ref().unwrap().turn, m.notes.iter().any(|n| n.text.contains("the most for")))
+        };
+        assert_eq!(tip(80.0, 100.0), (45.0, false));
+        let (deg, said) = tip(160.0, 80.0);
+        assert!(deg < 30.0 && said, "{deg}");
+    }
+
+    #[test]
+    fn a_wide_case_gets_two_of_each_and_a_narrow_one_is_refused() {
+        let case = |width: f64| Boxed { shape: "case".into(), case: Case { width, ..Case::default() }, ..Boxed::default() };
+        assert_eq!(all(&case(160.0)).parts[2].count, 2);
+        assert_eq!(all(&case(60.0)).parts[2].count, 1);
+        assert!(case(30.0).build().is_err());
+    }
+}

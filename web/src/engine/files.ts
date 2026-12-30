@@ -25,11 +25,15 @@ export function weld(m: Plain): Plain {
 }
 
 /** Turns a part the way it should sit on the print bed, resting on zero. */
-export function lay(m: Plain, part: { role: string }, flip: boolean): Plain {
+export function lay(m: Plain, part: { role: string; bed?: number[] }, flip: boolean): Plain {
   const p = new Float32Array(m.positions)
   for (let i = 0; i < p.length; i += 3) {
     const [x, y, z] = [p[i], p[i + 1], p[i + 2]]
-    if (part.role === 'divider') { p[i] = -z; p[i + 1] = y; p[i + 2] = x }
+    if (part.bed) { const b = part.bed; for (let k = 0; k < 3; k++) p[i + k] = b[k * 3] * x + b[k * 3 + 1] * y + b[k * 3 + 2] * z }
+    else if (part.role === 'divider') { p[i] = -z; p[i + 1] = y; p[i + 2] = x }
+    // Movable plates lean by LEAN in core/src/bin.rs.
+    else if (part.role === 'plate') { const s = Math.sin(25 * Math.PI / 180), c = Math.cos(25 * Math.PI / 180); p[i + 1] = y * s + z * c; p[i + 2] = z * s - y * c }
+    else if (part.role === 'card') { p[i + 1] = z; p[i + 2] = -y }
     else if (flip && part.role === 'lid') { p[i + 1] = -y; p[i + 2] = -z }
   }
   let low = Infinity

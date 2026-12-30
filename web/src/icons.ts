@@ -12,6 +12,8 @@ export const icons = {
   "measure": "<g fill=\"none\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 4L20 4L20 14L4 14ZM4 17L20 17M5.97 15.62L4 17L5.97 18.38M18.03 18.38L20 17L18.03 15.62M4 14L4 20M20 14L20 20\" stroke=\"currentColor\"/></g>",
   "drawer": "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 5h16v14H4zM4 12h16M10 8.5h4M10 15.5h4\"/></g>",
   "bin": "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 7h16v12H4zM12 7v12\"/></g>",
+  "box": "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 10h16v9H4zM4 10l1.5-5h13L20 10M10 10v3h4v-3\"/></g>",
+  "unlid": "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 12h16v8H4zM4 9L18.5 3.5\"/></g>",
   "socket": "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"12\" r=\"8\"/><path d=\"M12 7.5l3.9 2.25v4.5L12 16.5l-3.9-2.25v-4.5z\"/></g>",
   "wrench": "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M7 17L17 7\"/><circle cx=\"5.5\" cy=\"18.5\" r=\"2.5\"/><path d=\"M20.5 6.5a4 4 0 1 1-3-3L16 6l2 2z\"/></g>",
   "collet": "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M6 5h12l-3 15H9zM12 5v11M6 5l1.5-2h9L18 5\"/></g>",

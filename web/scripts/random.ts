@@ -26,6 +26,8 @@ export function random(seed: number, bin: Bin, rack: Rack, sets: ToolSet[]): Des
       cutouts: [yes(0.2), yes(0.2), yes(0.2), yes(0.2)], cutout_width: num(0.2, 0.8), cutout_depth: num(5, 40), vents: yes(0.2), vent_size: num(5, 15), lid: one(['none', 'none', 'flat', 'stack']), lid_fit: num(0.1, 0.5), edge: one(['sharp', 'chamfer', 'round']), edge_size: num(0.2, 3),
     }
     b.front = yes(0.3) ? one(['BOLTS', 'M3 / M4', 'Q-tips']) : ''; b.front_size = num(4, 30)
+    if (yes(0.35)) { b.open_front = true; b.front_h = yes() ? 0 : num(6, 50); b.front_run = yes() ? 0 : num(10, 90); b.card = yes(0.6); b.card_text = one(words) }
+    b.grip = yes(0.25)
     if (yes(0.5)) b.merge = Array.from({ length: int(1, 2) }, () => { const i = int(0, cols.length - 1), j = int(0, rows.length - 1); return [i, j, int(i, 3), int(j, 2)] })
     return { kind: 'bin', ...b }
   }

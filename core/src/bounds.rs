@@ -106,6 +106,10 @@ pub fn of(n: &Node) -> Box3 {
             b
         }
         Node::Flare { x, y, z, w, d, e, .. } => upright(*x, *y, w + 2.0 * e, d + 2.0 * e, z - e, z + 1.0),
+        Node::Thread { x, y, z, h, r, root, .. } => {
+            let r = 2.0 * r.max(*root);
+            upright(*x, *y, r, r, *z, z + h)
+        }
         Node::Fuse { items } => items.iter().fold(EMPTY, |b, i| join(b, of(i))),
         Node::Cut { base, .. } => of(base),
         Node::Common { a, b } => {

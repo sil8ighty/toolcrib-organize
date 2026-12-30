@@ -1,8 +1,8 @@
-import type { Base, Bin, Block, Cutter, Design, Drawer, Foam, Four, Moved, Output, P4, Rack, Rect, ResolvedRow, Row, ToolSet } from './engine/types.ts'
+import type { Base, Bin, Block, Boxed, Cutter, Design, Drawer, Foam, Four, Moved, Output, P4, Rack, Rect, ResolvedRow, Row, ToolSet } from './engine/types.ts'
 import type { Core } from './engine/core.ts'
 
 export type DesignKind = Design['kind']
-export type Kind = DesignKind | 'drawer' | 'foam'
+export type Kind = DesignKind | 'drawer' | 'foam' | 'box'
 export type RackKind = 'socket' | 'wrench' | 'collet' | 'cutter'
 export type Unit = 'mm' | 'in'
 /** An organizer in the drawer. It keeps its own copy of its design. */
@@ -14,6 +14,8 @@ export interface Project {
   drawer: Drawer; items: Placed[]; drawers: Shelf[]; at: string
   /** The foam insert, with its traced tools. */
   foam: Foam
+  /** The canister, tip-out bin and case. */
+  box: Boxed
   /** The organizer being changed on a design tab, or null for the tab's own design. */
   editing: string | null
 }

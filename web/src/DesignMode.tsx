@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { Exact } from './engine/exact.worker.ts'
+import { useBuild } from './build.ts'
 import { stl, threemf, together } from './engine/files.ts'
 import { prepare, slug, tooBig } from './engine/pack.ts'
-import type { Bin, Design, Output, Rack, Rect, Shown, ToolSet } from './engine/types.ts'
-import { exacter, mesher } from './engine/workers.ts'
+import type { Bin, Design, Rack, Rect, ToolSet } from './engine/types.ts'
 import { Icon } from './fields.tsx'
 import { BinInside, BinOutside, RackOutside } from './panels.tsx'
 import { download, Line, Name, Sheet, type Job, type Mode } from './shared.tsx'
@@ -11,15 +10,11 @@ import { SizeTable } from './SizeTable.tsx'
 import { add, alter, bare, blocks, called, count, cutters, design, fillUp, fmt, lifted, made, newShelf, openShelf, plainRim, shelves, stretched, taller, type Built, type DesignKind } from './state.ts'
 import { ALONE, type Ghost, type Sides } from './viewport.ts'
 
-type Clash = { row: number; volume: number }
-
 /** One bin or tool organizer, on its own or being changed inside a drawer. */
 export function DesignMode({ core, p, set, view, read, show, menu, setMenu, message, setMessage, setDims, onDim, land, sets }: Mode & { sets: ToolSet[] }) {
   const kind = p.kind as DesignKind, d = design(p), editing = p.items.find(i => i.id === p.editing)
   const [focus, setFocus] = useState<number | null>(null)
-  const [preview, setPreview] = useState<{ out: Output; shown: Shown[]; clash: Clash[] } | null>(null)
-  const [exact, setExact] = useState<{ out: Output; shown: Exact[]; ms: number } | { out: Output; error: string } | null>(null)
-  const [error, setError] = useState(''), [job, setJob] = useState<Job>(null)
+  const [job, setJob] = useState<Job>(null)
 
   /** Returns what stood in the way, if anything did. */
   const change = (next: Design, tag = '', low?: [boolean, boolean]): string => {
@@ -31,47 +26,12 @@ export function DesignMode({ core, p, set, view, read, show, menu, setMenu, mess
   const built = useMemo<Built>(() => { try { return { out: core.build(d), error: null } } catch (e) { return { out: null, error: (e as Error).message } } }, [core, kind, editing?.design, p[kind]]) // eslint-disable-line
   const out = built.out
 
-  // Live preview: always works on the newest design and skips the ones between.
-  const want = useRef<Output | null>(null), busy = useRef(false)
-  useEffect(() => {
-    want.current = out
-    const run = async () => {
-      if (busy.current) return
-      busy.current = true
-      while (want.current) {
-        const o = want.current; want.current = null
-        try {
-          const r = await mesher.call<{ shown: Shown[]; clash: Clash[] }>('build', { parts: o.parts, refs: o.refs }, 20_000)
-          setPreview({ out: o, ...r }); setError('')
-        } catch (e) { setError((e as Error).message) }
-      }
-      busy.current = false
-    }
-    void run()
-  }, [out])
-
-  // Exact solids follow once the design settles, again newest only.
-  const next = useRef<Output | null>(null), solving = useRef(false)
-  useEffect(() => {
-    if (!preview || preview.out !== out || job) return
-    const wait = setTimeout(async () => {
-      next.current = preview.out
-      if (solving.current) return
-      solving.current = true
-      while (next.current) {
-        const o = next.current; next.current = null
-        try { setExact({ out: o, ...await exacter.call<{ shown: Exact[]; ms: number }>('build', { parts: o.parts }) }) }
-        catch (e) { setExact({ out: o, error: (e as Error).message }) }
-      }
-      solving.current = false
-    }, 350)
-    return () => { clearTimeout(wait); next.current = null }
-  }, [preview, out, !!job]) // eslint-disable-line
+  const { preview, exact, error, solids } = useBuild(out, !!job)
 
   useEffect(() => { setFocus(null); setJob(null) }, [kind, p.editing])
   useEffect(() => { if (menu) setJob(null) }, [menu])
 
-  const solids = exact && 'shown' in exact && exact.out === preview?.out ? exact.shown : null, drawn = useRef('')
+  const drawn = useRef('')
   const empty = d.kind !== 'bin' && !d.sizes.length
   useEffect(() => {
     if (view && empty) { view.show([], [1, 1, 1]); drawn.current = ''; return }

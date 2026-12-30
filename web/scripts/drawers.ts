@@ -21,7 +21,7 @@ for (let seed = first; seed < first + count && performance.now() - began < limit
     pitch: yes(0.9) ? 42 : num(36, 60), half: yes(0.4), cols: yes(0.2) ? int(1, 8) : 0, rows: yes(0.2) ? int(1, 8) : 0, align_x: one(['left', 'center', 'right']), align_y: one(['front', 'center', 'back']), fill: yes(), magnet_h: num(1, 3), screws: yes(0.3),
   })
   try {
-    let p = { kind: 'drawer', bin, socket: rack, wrench: rack, collet: rack, cutter: rack, unit: 'mm', printer: [256, 256, 256], drawer: some(), items: [], drawers: [], at: '', editing: null, foam: core.defaults().foam } as Project
+    let p = { kind: 'drawer', bin, socket: rack, wrench: rack, collet: rack, cutter: rack, unit: 'mm', printer: [256, 256, 256], drawer: some(), items: [], drawers: [], at: '', editing: null, foam: core.defaults().foam, box: core.defaults().box } as Project
     for (let k = 0, n = int(2, 7); k < n; k++) {
       const d = random(seed * 50 + k, bin, rack, sets)
       if (typeof made(core, d) !== 'string') p = add(core, p, d)?.p ?? p

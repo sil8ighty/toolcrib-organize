@@ -60,6 +60,7 @@ export class SolidEngine {
         return [this.#move(s, n.x, n.y, 0)]
       }
       case 'flare': return [this.#move(this.#once(`f${n.w},${n.d},${n.r},${n.e}`, () => this.#flare(n.w, n.d, n.r, n.e)), n.x, n.y, n.z)]
+      case 'thread': return [k.threadGroove(v(n.x, n.y, n.z), v(0, 0, 1), { pitch: n.pitch, length: n.h, coverRadius: n.r, rootRadius: n.root, coverHalfWidth: n.wide, rootHalfWidth: n.narrow, phase: n.at - n.z })]
       case 'fuse': return n.items.flatMap(i => this.#list(i))
       case 'cut': return [k.cutAll(this.#one(n.base), n.tools.flatMap(t => this.#list(t)))]
       // A rim and the body under it are two halves of one shape.
