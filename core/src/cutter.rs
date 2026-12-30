@@ -128,47 +128,62 @@ impl Rack {
         if self.sizes.is_empty() {
             return Err("Add your first group on the left: how many, the diameter and the length.".into());
         }
-        let total: usize = self.sizes.iter().map(|r| r.count()).sum();
-        if total > 200 {
-            return Err(format!("That is {total} cutters. One organizer holds up to 200."));
+        let mut named = self.clone();
+        for (g, r) in named.sizes.iter_mut().enumerate() {
+            r.label = r.label.take().or_else(|| self.told_apart(g));
         }
-        let mut all = Rack {
-            sizes: vec![],
-            group: vec![],
-            ..self.clone()
-        };
-        for (g, r) in self.sizes.iter().enumerate() {
-            let one = Row {
-                label: r.label.clone().or_else(|| self.told_apart(g)),
-                qty: 1,
-                ..r.clone()
-            };
-            all.sizes.extend(std::iter::repeat_n(one, r.count()));
-            all.group.extend(std::iter::repeat_n(g, r.count()));
-        }
-        let mut o = all.each()?;
-        for r in &mut o.refs {
-            r.row = all.group[r.row];
-        }
-        for n in &mut o.notes {
-            n.rows.iter_mut().for_each(|i| *i = all.group[*i]);
-            n.rows.dedup();
-        }
-        let mut k = 0;
-        o.rows.retain(|_| {
-            k += 1;
-            k == 1 || all.group[k - 1] != all.group[k - 2]
-        });
-        Ok(o)
+        named.counted(Rack::each)
     }
 
-    /// "1/2 x 3" when another group has the same size and another length.
+    /// The most cutters of row `i` that go in the width and depth asked for, or 0.
+    /// What reaches past the grid is left out of the size, as always.
+    ///
+    /// Fewer cutters can need more room: a label wider than a short row gets a
+    /// strip of its own. So every count is laid out, from the most there is area for.
+    pub fn most(&self, i: usize) -> Result<u32, String> {
+        let rest: usize = self.sizes.iter().enumerate().filter(|(k, _)| *k != i).map(|(_, r)| r.count()).sum();
+        let with = |n: u32, width: f64, depth: f64, sizing: bool| {
+            let mut r = self.clone();
+            (r.width, r.depth, r.sizing) = (width, depth, sizing);
+            r.sizes.get_mut(i).ok_or("There is no such row")?.qty = n;
+            r.within(Rack::cutters)
+        };
+        let cap = 200usize.saturating_sub(rest) as f64;
+        if cap < 1.0 {
+            return Ok(0);
+        }
+        let one = with(1, 0.0, 0.0, false)?;
+        // Every cutter takes at least its own place and the wall beside it.
+        let gap = self.gap.max(0.8);
+        let place = |k: usize| {
+            let r = &one.rows[k];
+            let v = |d: &str| r.dims.get(d).map_or(0.0, |c| c.v);
+            let across = v("shank").max(if self.hold == "stand" && self.hex == "up" { 0.0 } else { r.nominal });
+            match self.hold.as_str() {
+                "case" => (v("case_w") + self.fit + gap) * v("case_l"),
+                "stand" => (across + self.fit + gap).powi(2),
+                _ => (across + self.fit + gap) * v("length"),
+            }
+        };
+        let others: f64 = (0..self.sizes.len()).filter(|k| *k != i).map(|k| place(k) * self.sizes[k].count() as f64).sum();
+        let (ex, ey) = self.base.extra();
+        let area = (self.width + ex + gap + 0.5) * (self.depth + ey + gap + 0.5);
+        let top = ((area - others) / place(i).max(0.1)).floor().clamp(0.0, cap) as u32;
+        let more = if self.base.grid() { 0.5 } else { 0.05 };
+        let fits = |n: &u32| {
+            with(*n, self.width, self.depth, true).is_ok_and(|o| o.size[0] - ex <= self.width + more && o.size[1] - ey <= self.depth + more)
+        };
+        Ok((1..=top).rev().find(fits).unwrap_or(0))
+    }
+
+    /// "1/2 x 3" when another group has the same size and another length, or always
+    /// with `label_len`.
     fn told_apart(&self, g: usize) -> Option<String> {
         let long = |r: &Row| r.pins.get("length").map(|p| p.v);
         let (r, own) = (&self.sizes[g], long(&self.sizes[g])?);
         let size = self.nominal(r)?;
         let twin = |o: &Row| self.nominal(o).is_some_and(|n| (n - size).abs() < 1e-3) && long(o).is_some_and(|l| (l - own).abs() > 0.05);
-        self.sizes.iter().any(twin).then(|| {
+        (self.label_len || self.sizes.iter().any(twin)).then(|| {
             let l = if self.system == "in" { inch_label(own) } else { trim(own, 1) };
             format!("{} x {l}", r.size)
         })
@@ -177,13 +192,28 @@ impl Rack {
     fn each(&self) -> Result<Out, String> {
         let drill = self.drill();
         let size: Vec<f64> = self.sizes.iter().map(|r| self.nominal(r).unwrap_or(0.0)).collect();
-        let shank = |i: usize, _: &Columns| size[i];
+        // Small tap shanks are thicker than their threads.
+        let shank = |i: usize, _: &Columns| match self.cutter.as_str() {
+            "tap" if size[i] <= 7.0 => size[i] + 1.0,
+            "tap" => size[i] + 0.2,
+            _ => size[i],
+        };
         let length = |i: usize, _: &Columns| {
-            if drill { 25.0 + 10.5 * size[i] } else { 38.0 + 3.2 * size[i] }
+            match self.cutter.as_str() {
+                "drill" => 25.0 + 10.5 * size[i],
+                "reamer" => 40.0 + 9.0 * size[i],
+                "tap" => 36.0 + 4.0 * size[i],
+                _ => 38.0 + 3.2 * size[i],
+            }
         };
         let flute = |i: usize, c: &Columns| {
             let l = c["length"][i].v;
-            if drill { l * 0.66 } else { (2.2 * size[i] + 6.0).min(l * 0.5) }
+            match self.cutter.as_str() {
+                _ if drill => l * 0.66,
+                "reamer" => l * 0.4,
+                "tap" => l * 0.35,
+                _ => (2.2 * size[i] + 6.0).min(l * 0.5),
+            }
         };
         let case_w = |i: usize, c: &Columns| c["shank"][i].v.max(size[i]) + 5.0;
         let case_h = |i: usize, c: &Columns| c["case_w"][i].v;
@@ -250,6 +280,9 @@ impl Rack {
                 "Case sizes are estimates because makers don't publish them. Measure one case of each width to replace them.",
             ));
         }
+        if self.cutter == "tap" && !cased && cols["shank"].iter().any(|c| c.s == Source::Estimated) {
+            notes.push(info("Tap shanks are estimates, because they differ from the thread size. Measure them to replace the estimates."));
+        }
         if self.hold == "stand" {
             return Ok(self.standing_cutters(nom, cols, notes));
         }
@@ -261,6 +294,9 @@ impl Rack {
             "drill" => "Drill",
             "ball" => "Ball end mill",
             "chamfer" => "Chamfer mill",
+            "reamer" => "Reamer",
+            "tap" => "Tap",
+            "spot" => "Spot drill",
             _ => "End mill",
         }
     }
@@ -362,6 +398,9 @@ impl Rack {
         let w0 = lines.iter().map(|l| line_w(l)).fold(0.0, f64::max) + 2.0 * (edge + SIDE);
         let d0 = rows.iter().enumerate().map(|(k, r)| ledge(k) + inner(r)).sum::<f64>() + edge;
         let (w, d, nx, ny) = self.outline(w0.max(24.0), d0.max(24.0));
+        if self.sizing {
+            return Out::sized(w, d);
+        }
         let (mut solids, holes) = self.base.build(nx, ny, &mut notes);
         solids.extend(self.block(w, d, &[(-d / 2.0, top)], self.base.z0()));
 
@@ -405,7 +444,8 @@ impl Rack {
                 });
             }
             // Spread spare width between the lanes, but not so far they look lost.
-            let spread = ((iw - 2.0 * SIDE - line_w(l)) / l.len() as f64).clamp(0.0, 6.0);
+            let most = if self.width > 0.0 { f64::MAX } else { 6.0 };
+            let spread = ((iw - 2.0 * SIDE - line_w(l)) / l.len() as f64).clamp(0.0, most);
             let mut x = -(line_w(l) + spread * (l.len() - 1) as f64) / 2.0;
             let mut at = vec![];
             for &i in l {
@@ -450,6 +490,7 @@ impl Rack {
         }
         cuts.extend(holes);
         let body = cut(fuse(solids), cuts);
+        let labels = self.fitting(labels, &mut notes);
         let heights: Vec<f64> = labels.iter().map(|t| t.z).collect();
         let swap = swaps(&self.label_style, &heights, top, &mut notes);
         let parts = self.finish(body, labels, &mut notes);
@@ -458,7 +499,8 @@ impl Rack {
             parts,
             refs,
             rows,
-            size: [w, d, top + self.proud()],
+            size: [w, d, self.height(top, &heights)],
+            top,
             notes,
             swap,
             tall: None,
@@ -478,10 +520,14 @@ impl Rack {
         }
         let point = match self.cutter.as_str() {
             "drill" => 0.6 * rc, // 118 degrees
-            "ball" | "chamfer" => rc,
+            "ball" | "chamfer" | "spot" => rc,
             _ => 0.0,
         };
-        segs.push(Seg::Line([rc, len - point]));
+        let lead = if matches!(self.cutter.as_str(), "tap" | "reamer") { (rc * 0.3).min(flute * 0.3) } else { 0.0 };
+        segs.push(Seg::Line([rc, len - point - lead]));
+        if lead > 0.0 {
+            segs.push(Seg::Line([rc - lead, len]));
+        }
         if self.cutter == "ball" {
             let k = rc * 0.5f64.sqrt();
             segs.push(Seg::Arc([k, len - rc + k], [0.0, len]));
@@ -493,7 +539,12 @@ impl Rack {
             y: 0.0,
             outline: Loop { start: [0.0, 0.0], segs },
         };
-        let (n, r, out) = if self.drill() { (2, 0.55, 0.85) } else { (4, 0.4, 0.95) };
+        let (n, r, out) = match self.cutter.as_str() {
+            "drill" | "spot" => (2, 0.55, 0.85),
+            "reamer" => (6, 0.2, 1.0),
+            "tap" => (4, 0.32, 1.0),
+            _ => (4, 0.4, 0.95),
+        };
         let grooves = (0..n)
             .map(|k| (k as f64 + 0.5) * 2.0 * std::f64::consts::PI / n as f64)
             .map(|a| cyl(out * rc * a.cos(), out * rc * a.sin(), len - flute * 0.95, r * rc, flute + 1.0))
@@ -521,7 +572,7 @@ impl Rack {
         if self.label_style == "none" {
             return (false, 0.0);
         }
-        let width = |i: usize| text::layout(self.sizes[i].text(), self.label_size).map_or(0.0, |t| t.width);
+        let width = |i: usize| text::width(self.sizes[i].text(), self.label_size);
         let n = self.sizes.len();
         let along = match self.label_turn.as_str() {
             "along" => true,
@@ -654,7 +705,7 @@ mod tests {
                 ..set("1/8, 1/4, 3/8, 1/2", "in")
             };
             let o = made(&r);
-            assert!((o.swap.unwrap() - (o.size[2] - r.proud())).abs() < 1e-9, "{hold}");
+            assert!((o.swap.unwrap() - (o.size[2] - crate::tools::RAISE)).abs() < 1e-9, "{hold}");
             assert!(o.notes.iter().all(|n| n.level != "warn"), "{hold} {:?}", o.notes);
         }
     }
@@ -758,5 +809,30 @@ mod tests {
         // Never so deep that nothing is left under it.
         r.rim.rim_h = 500.0;
         assert!(made(&r).rim.unwrap() >= 1.0);
+    }
+
+    /// Fit max: the size stays, and not one more goes in, however they lie.
+    #[test]
+    fn a_holder_fills_up_without_growing() {
+        for hold in ["lay", "stand", "case"] {
+            for (width, depth) in [(125.5, 83.5), (167.5, 125.5), (251.5, 167.5)] {
+                let mut r = Rack { hold: hold.into(), system: "in".into(), width, depth, ..Rack::default() };
+                r.base.kind = "grid".into();
+                r.sizes = vec![Row { size: "1/2".into(), qty: 1, ..Row::default() }];
+                let size = |n: u32| {
+                    let mut r = r.clone();
+                    r.sizes[0].qty = n;
+                    r.within(Rack::cutters).map(|o| (o.size, o.refs.len()))
+                };
+                let n = r.most(0).unwrap();
+                if n > 0 {
+                    let (s, tools) = size(n).unwrap();
+                    assert_eq!((s[0], s[1], tools), (width, depth, n as usize), "{hold}");
+                }
+                for more in n + 1..n + 30 {
+                    assert!(size(more).map_or(true, |(s, _)| s[0] > width + 0.5 || s[1] > depth + 0.5), "{hold} {width}: {n}, but {more} fit");
+                }
+            }
+        }
     }
 }

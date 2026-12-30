@@ -1,11 +1,21 @@
 # Stage 1 results so far
 
-23 December 2026, on the same Windows 11 PC as Stage 0. Covers the parts of Stage 1 asked for: baseplates, drawer layout by hand or by numbers, bins of any size, labels on top, edge finishes, leaned wrenches, collet labels, end mill and drill organizers, and colored rims.
+23 December 2026, on the same Windows 11 PC as Stage 0. Covers the parts of Stage 1 asked for: baseplates, drawer layout by hand or by numbers, bins of any size, labels on top, edge finishes, leaned wrenches, collet labels, end mill and drill organizers, and colored rims. The foam workspace has its own page, [FOAM-RESULTS.md](FOAM-RESULTS.md).
 
 ## What was added
 
 - **Drawer:** enter the inside size, add organizers, then drag, turn, copy or remove them. Open cells can be filled with bins. The app checks for overlaps, height and printer size.
 - **Drawing and resizing:** draw a bin by dragging across open space, or click to fill that space. Drag any side or corner of a bin to resize it, and its neighbors can shrink or grow to match. Grow, Split and Remove work on the selected bin. The typed sizes are still there and follow the same limits.
+- **Editing one bin:** select a bin and all of its settings show on the right, still in the drawer. Double-click it, press Enter or use Edit alone to see only that bin, then step to the next one or press Esc to go back. Edits made alone never change another bin, and a size that has no room is refused with the reason.
+- **Holder size:** pull the sides of any socket, wrench, collet or cutter holder, or type its width and depth. The rows rearrange to fit. In a drawer, its neighbors stay put, and Fit width makes it as wide as the space or the printer allows and only as deep as the tools need.
+- **Scaling sockets and wrenches:** change the first or last size, or type a measurement for the first and last tool, and the sizes between follow. Sizes added this way take the maker's numbers where there are some, and are marked as scaled or estimated where there are none.
+- **More of one size:** sockets, wrenches and collets can have a quantity, like cutters.
+- **Cutters:** spot drills, reamers and taps. Taps go by thread, such as M6, M10x1.25, 1/4-20 or #10-32. Holders that stand cutters up can have drain holes, and labels can show the length.
+- **Wrenches:** combination, open-end and box-end sets, a rail length, and labels on both rails.
+- **Collets:** how deep they sit, magnets, drain holes and a title.
+- **Bins:** join compartments by clicking a small map, and cut text into the front wall.
+- **Fit max:** fills a cutter holder with as many of one diameter as go in it, without changing its size. Type a diameter and length, or pick a group in the list. Other groups keep their places and quantities. It counts straight rows, as the holder is printed.
+- **Gridfinity feet:** bins and tool holders both start with feet. The Bottom view (4) shows them. Base > Underside switches a design to a flat bottom.
 - **Bins to the wall on the grid:** a bin or rack on a baseplate can reach past the last cell to the drawer wall. Its feet stay on whole cells. Drag a side or a whole bin to the wall, or use Stretch to the walls for everything at once.
 - **Moving bins:** drop a bin on others and they shrink, grow, trade places or move to open space. If nothing works, it turns red and stays where it was. Resize neighbors too turns this off.
 - **Sizes in the 3D view:** click a width, depth or height to type a new one, for the drawer, a selected bin, or the bin on the Bin tab. Handles on the same things drag them to size, height included. Bins that touch a wall follow it when the drawer changes size.
@@ -26,13 +36,14 @@
 
 | Check | Result |
 |---|---|
-| Rust tests | 35 pass, including random side drags and moves that must never overlap or leave the drawer |
-| Random designs, last two batches | 222 built in both engines, with groups of cutters and colored rims among them, 0 faults, typical 1.7 to 3.5 seconds, slowest 18 seconds |
-| Random drawers, last batch | 110 drawers, 1,865 organizers, 848 resizes, 777 moves, 34 drawer size changes, 0 faults |
+| Rust tests | 43 pass, including random side drags and moves that must never overlap or leave the drawer |
+| Random designs, last batch | 109 built in both engines, with the new holder sizes, quantities, cutter kinds, joined compartments and front text among them, 0 faults, typical 3.7 seconds, slowest 26 seconds with every check running at once |
+| Random drawers, last batch | 147 drawers, 2,246 organizers, 1,205 bin resizes, 246 holder resizes, 1,047 moves, 38 drawer size changes, 0 faults |
+| Fit max | 665 random holders filled, each compared with the next 40 quantities: none could take more, and none grew. Usually 8 ms, 0.3 seconds at most |
 | Tipping cutters up | All 213 cutters, lying and in cases, at 4 depth and edge settings: 1,704 tip-ups, none touch the tray |
 | FreeCAD | 16 sample designs opened as valid solids, among them five cutter organizers and two bins with colored rims. An earlier round checked a grid drawer and an any-size drawer |
 
-Earlier runs found faults that are now fixed. The latest was a rounded edge that touched the cutter in shallow lanes. Before that came a move that left wrenches hanging over a neighbor, a bin that followed a drawer wall onto another bin, and a rack that traded places onto the wall instead of the grid.
+Earlier runs found faults that are now fixed. The latest were a holder pulled onto a second neighbor, holders that shifted or changed rows when the grid was turned off, a bin that got too small to build on a smaller grid, and a height that counted labels left off for lack of room. Before those came a rounded edge that touched the cutter in shallow lanes. Before that came a move that left wrenches hanging over a neighbor, a bin that followed a drawer wall onto another bin, and a rack that traded places onto the wall instead of the grid.
 
 ## Leaned wrench example
 
@@ -55,7 +66,9 @@ Leaning saves height but needs width. Small angles save little: 30 degrees saves
 - Box-end diameters and shank widths are still estimates, and they set the spacing between wrenches.
 - The part of a bin that reaches past the grid has no feet under it, so it needs print supports there.
 - On the grid, a typed size goes to the nearest cell or wall. A plate kept small on purpose, with more than one cell of space beside it, leaves that space for flat trays.
-- Socket, wrench and collet racks move, but their size comes from their tools, so it cannot be dragged.
+- A holder can't get smaller than its tools need. Moving bins around never resizes a holder. Only its own handles, sizes and Fit width do.
+- Tap shanks, and the ends of open-end and box-end wrenches, are estimates and marked that way. Measure them before printing.
+- If flat bins already stand on a baseplate, which the app warns about, pulling one with Resize neighbors on can bring a neighbor onto the plate too.
 - Bins are rectangles. Bins placed off the grid have flat bottoms and only the drawer walls and their neighbors hold them in place.
 - Switching a drawer back to the grid rounds bins to whole cells. Undo brings the old sizes back.
 - No maker publishes the size of its plastic cutter cases, so those sizes are estimates and marked that way. Measure one case of each width before printing.

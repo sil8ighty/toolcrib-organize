@@ -1,8 +1,8 @@
-import type { Bin, Block, Cutter, Design, Drawer, Four, Moved, Output, Rack, Rect, ResolvedRow, Row, ToolSet } from './engine/types.ts'
+import type { Base, Bin, Block, Cutter, Design, Drawer, Foam, Four, Moved, Output, P4, Rack, Rect, ResolvedRow, Row, ToolSet } from './engine/types.ts'
 import type { Core } from './engine/core.ts'
 
 export type DesignKind = Design['kind']
-export type Kind = DesignKind | 'drawer'
+export type Kind = DesignKind | 'drawer' | 'foam'
 export type RackKind = 'socket' | 'wrench' | 'collet' | 'cutter'
 export type Unit = 'mm' | 'in'
 /** An organizer in the drawer. It keeps its own copy of its design. */
@@ -12,6 +12,8 @@ export interface Project {
   kind: Kind; bin: Bin; socket: Rack; wrench: Rack; collet: Rack; cutter: Rack; unit: Unit; printer: [number, number, number]
   /** The open drawer. `drawers` lists them all, but its copy of the open one is out of date: use `shelves`. */
   drawer: Drawer; items: Placed[]; drawers: Shelf[]; at: string
+  /** The foam insert, with its traced tools. */
+  foam: Foam
   /** The organizer being changed on a design tab, or null for the tab's own design. */
   editing: string | null
 }
@@ -26,19 +28,20 @@ export const design = (p: Project, kind: DesignKind = p.kind as DesignKind): Des
 }
 export const bare = strip
 
-/** Drills named by a number or a letter need no unit. */
-export const gauge = (size: string) => /^(#|[a-z]$)/i.test(size.trim())
+/** Drills named by a number or a letter, and threads such as M6 or 1/4-20, need no unit. */
+export const gauge = (size: string) => /^(#|[a-z]$|m\d|[\d-]*\d\/\d+-\d+)/i.test(size.trim())
 
-export const cutters: Record<Cutter, string> = { mill: 'End mills', ball: 'Ball end mills', chamfer: 'Chamfer mills', drill: 'Drills' }
+export const cutters: Record<Cutter, string> = { mill: 'End mills', ball: 'Ball end mills', chamfer: 'Chamfer mills', drill: 'Drills', spot: 'Spot drills', reamer: 'Reamers', tap: 'Taps' }
 
 /** Names an organizer by what is in it. */
 export function called(d: Design, unit: Unit): string {
   if (d.kind === 'bin') {
     const l = d.labels.filter(Boolean)
     if (d.tab !== 'none' && l.length) return l.length > 3 ? `${l.slice(0, 2).join(', ')} and ${l.length - 2} more` : l.join(', ')
+    if (d.front.trim()) return d.front.trim()
     return d.base.kind === 'grid' ? `Bin ${d.nx} × ${d.ny}` : `Tray ${fmt(d.width, unit, unit === 'in' ? 2 : 0)} × ${fmt(d.depth, unit, unit === 'in' ? 2 : 0)}`
   }
-  if (d.kind === 'cutter' && d.title.trim()) return d.title.trim()
+  if (d.kind !== 'wrench' && d.title.trim()) return d.title.trim()
   const s = d.sizes, tail = seriesNamed(d) || s.length && gauge(s.at(-1)!.size) ? '' : d.system === 'mm' ? ' mm' : ' in'
   return `${d.kind === 'collet' && d.series ? d.series + ' collets' : { socket: 'Sockets', wrench: 'Wrenches', collet: 'Collets', cutter: cutters[d.cutter] }[d.kind]} ${s[0]?.size ?? ''}${s.length > 1 ? ` to ${s.at(-1)!.size}` : ''}${tail}`
 }
@@ -98,7 +101,7 @@ const tidy = (mm: number) => +mm.toFixed(3)
 export const plainRim = (d: Design): Design => ({ ...d, rim_on: false })
 
 /** Puts an organizer on the drawer's grid. A flat bin becomes the whole cells it covers. */
-function feet<D extends Design>(d: D, drawer: Drawer, up = false): D {
+function feet<D extends Design>(d: D, drawer: Pick<Drawer, 'pitch'>, up = false): D {
   const base = { ...d.base, kind: 'grid' as const, pitch: drawer.pitch, over: none }, whole = (mm: number) => { const n = (mm + base.clearance) / base.pitch, half = Math.round(n * 2) / 2; return half >= 0.5 && Math.abs(n - half) < 0.001 ? half : Math.max(1, up ? Math.ceil(n) : Math.floor(n + 0.01)) }
   return d.kind === 'bin' && d.base.kind === 'flat' ? { ...d, nx: whole(d.width), ny: whole(d.depth), base } : { ...d, base }
 }
@@ -106,7 +109,16 @@ function feet<D extends Design>(d: D, drawer: Drawer, up = false): D {
 function flat<D extends Design>(d: D): D {
   if (d.base.kind === 'flat') return d
   const o = d.base.over, base = { ...d.base, kind: 'flat' as const, over: none }, mm = (n: number, more: number) => tidy(n * base.pitch - base.clearance + more)
-  return d.kind === 'bin' ? { ...d, width: mm(d.nx, o[0] + o[2]), depth: mm(d.ny, o[1] + o[3]), lip: 'none', lid: d.lid === 'stack' ? 'flat' : d.lid, base } : { ...d, base }
+  return d.kind === 'bin' ? { ...d, width: mm(d.nx, o[0] + o[2]), depth: mm(d.ny, o[1] + o[3]), lip: 'none', lid: d.lid === 'stack' ? 'flat' : d.lid, base } : { ...d, base, width: under(d.width, base), depth: under(d.depth, base) }
+}
+/** A size asked of a holder, brought down to the whole cells it filled. */
+const under = (mm: number, b: Base) => { const step = b.half ? 0.5 : 1, n = Math.floor((mm + 0.5 + b.clearance) / b.pitch / step + 1e-6) * step; return n > 0 ? tidy(n * b.pitch - b.clearance) : mm }
+
+/** Another underside for a bin, which stays the size it is. */
+export function rebase(b: Bin, base: Base): Bin {
+  if (base.kind === b.base.kind) return { ...b, base }
+  const d = { ...b, kind: 'bin' as const }
+  return base.kind === 'flat' ? { ...flat(d), lip: b.lip, lid: b.lid } : feet(d, b.base)
 }
 
 export const outline = (b: Block): Rect => { const [w, d] = b.turn % 2 ? [b.d, b.w] : [b.w, b.d]; return [b.x, b.y, b.x + w, b.y + d] }
@@ -141,6 +153,143 @@ export function lifted(core: Core, d: { kind: 'bin' } & Bin, by: number, bite: n
   return taller(core, d, o.size[2] + Math.min(500, Math.max(step, Math.round((now + by) / step) * step)) - now)
 }
 
+export interface Altered { p: Project; /** What stood in the way, if anything did. */ why: string }
+
+/** Gives a bin an exact width (0) or depth (1), as it stands in the drawer. The right or back side
+ *  moves first, or the other one with `low`, and then the opposite one if something is in the way.
+ *  `cells` leaves out what reaches past the grid. Other bins change only with `link`. */
+export function resize(core: Core, p: Project, id: string, k: 0 | 1, mm: number, { link = false, cells = false, low = false } = {}): Altered {
+  const { drawer, items } = p, say = (v: number) => `${fmt(v, p.unit, p.unit === 'in' ? 3 : 1)} ${p.unit}`
+  let next = items, all = blocks(core, p)
+  const spot = all.find(b => b.id === id)
+  if (!spot) return { p, why: '' }
+  const seat = spot.grid && !!core.plan(drawer, []).plate && Math.abs(spot.pitch - drawer.pitch) < 0.01
+  const past = (r: Rect) => cells ? core.fit(drawer, r, spot.half, spot.clearance)?.over ?? none : none
+  const size = (r: Rect) => r[k + 2] - r[k] - past(r)[k] - past(r)[k + 2], slack = seat ? drawer.pitch / 2 : 0.01
+  let now = outline(spot)
+  for (const s of low ? [k, k + 2] : [k + 2, k]) {
+    const to = [...now] as Rect; to[s] = s === k ? now[k + 2] - past(now)[k + 2] - mm : now[k] + past(now)[k] + mm
+    const moved = core.stretch(drawer, all, { id, to, sides: [0, 1, 2, 3].map(n => n === s) as Four, link, step: 0.001 })
+    next = reshape(core, drawer, next, moved); all = blocks(core, { ...p, items: next }); now = outline(all.find(b => b.id === id) ?? spot)
+    if (size(now) >= mm - slack) break
+  }
+  // Whole cells or nothing: a part of one would only hang over the edge of the grid.
+  if (cells && size(now) < mm - slack) return { p, why: 'There is no room for that many cells here.' }
+  const no = next.filter((i, n) => i !== items[n]).map(i => made(core, i.design)).find(o => typeof o === 'string') as string | undefined
+  if (no) return { p, why: no }
+  return { p: next === items ? p : { ...p, items: next }, why: Math.abs(size(now) - mm) < 0.05 ? ''
+    : size(now) < mm - slack ? `There is only room for ${say(now[k + 2] - now[k])} here.`
+      : 'On the grid, bins end at a cell or at the wall, so this is the nearest. Choose “Any size” for exact sizes.' }
+}
+
+/** Whether an organizer goes through the drawer wall, and into how many others. */
+function crowded(core: Core, p: Project, id: string): [number, number] {
+  const all = blocks(core, p), me = all.find(b => b.id === id)
+  if (!me) return [0, 0]
+  const r = outline(me), { width, depth } = p.drawer, hair = 0.01
+  return [+(r[0] < -hair || r[1] < -hair || r[2] > width + hair || r[3] > depth + hair),
+    all.filter(b => { const o = outline(b); return b.id !== id && r[0] < o[2] - hair && o[0] < r[2] - hair && r[1] < o[3] - hair && o[1] < r[3] - hair }).length]
+}
+/** Whether a change puts it into a wall or a neighbor it was clear of. */
+const worse = (core: Core, q: Project, p: Project, id: string) => { const was = crowded(core, p, id); return crowded(core, q, id).some((n, k) => n > was[k]) }
+
+/** Changes the design of one organizer in the drawer, and nothing else in it.
+ *  A bin keeps its old design when the new one can't be made or has no room.
+ *  `low` says which sizes grow to the left or front of the bin itself. */
+export function alter(core: Core, p: Project, id: string, next: Design, low: [boolean, boolean] = [false, false]): Altered {
+  const item = p.items.find(i => i.id === id)
+  if (!item) return { p, why: '' }
+  const was = item.design, put = (design: Design): Project => ({ ...p, items: p.items.map(i => i.id === id ? { ...i, design } : i) })
+  const old = made(core, was)
+  if (next.kind !== 'bin' && was.kind !== 'bin' && typeof old !== 'string' && (next.width !== was.width || next.depth !== was.depth)) {
+    // A holder asked to be another size keeps its far side, and stays out of its neighbors.
+    const out = made(core, next)
+    if (typeof out === 'string') return { p, why: out }
+    let { x, y } = item
+    for (const k of [0, 1] as const) { const side = (k + item.turn + (low[k] ? 0 : 2)) % 4, by = out.size[k] - old.size[k]; if (side === 0) x -= by; if (side === 1) y -= by }
+    const q = settle(core, { ...p, items: p.items.map(i => i.id === id ? { ...i, x, y, design: next } : i) }, id)
+    return worse(core, q, p, id) ? { p, why: 'There is no room for that size here.' } : { p: q, why: '' }
+  }
+  if (next.kind !== 'bin' || was.kind !== 'bin' || typeof old === 'string') return { p: settle(core, put(next), id), why: '' }
+  if (next.base.kind === was.base.kind) {
+    const grid = was.base.kind === 'grid', keys = grid ? ['nx', 'ny'] as const : ['width', 'depth'] as const
+    if (keys.some(k => next[k] !== was[k])) {
+      let q = p, why = ''
+      for (const k of [0, 1] as const) if (next[keys[k]] !== was[keys[k]]) {
+        const v = next[keys[k]], side = (k + item.turn + (low[k] ? 0 : 2)) % 4
+        const r = resize(core, q, id, side % 2 as 0 | 1, grid ? v * was.base.pitch - was.base.clearance : v, { cells: grid, low: side < 2 })
+        q = r.p; why ||= r.why
+      }
+      return { p: q, why }
+    }
+  }
+  if (was.base.half && !next.base.half && next.base.kind === 'grid' && (next.nx % 1 || next.ny % 1)) return { p, why: 'This bin is not whole cells, so it needs its half-size feet.' }
+  const out = made(core, next)
+  if (typeof out === 'string') return { p, why: out }
+  const foot = (o: Output, b: Base) => JSON.stringify([o.size[0], o.size[1], b.kind, b.half, b.pitch, b.clearance])
+  if (foot(out, next.base) === foot(old, was.base)) return { p: put(next), why: '' }
+  const q = settle(core, put(next), id)
+  return worse(core, q, p, id) ? { p, why: 'There is no room for that where the bin stands. Move it or make it smaller first.' } : { p: q, why: '' }
+}
+
+export type RackDesign = { kind: RackKind } & Rack
+
+/** A tool holder with one side near this size. Its rows are laid out again to suit:
+ *  narrower takes more rows, and shallower takes fewer. */
+export function stretched(core: Core, d: RackDesign, k: 0 | 1, mm: number, bite = 0): RackDesign {
+  const b = d.base, grid = b.kind === 'grid', past = grid ? b.over[k] + b.over[k + 2] : 0, step = b.half ? 0.5 : 1
+  const ask = tidy(Math.min(1000, grid ? Math.max(step, Math.round((mm - past + b.clearance) / b.pitch / step) * step) * b.pitch - b.clearance : Math.max(20, bite ? Math.round(mm / bite) * bite : mm)))
+  const key = k ? 'depth' : 'width', now = made(core, d), size = (o: Output) => o.size[k] - past
+  let next: RackDesign = { ...d, [key]: ask }
+  if (k && !d.by_group && typeof now !== 'string' && ask < size(now) - 0.5) for (let lines = Math.min(12, count(d)); lines > 0; lines--) {
+    const t = { ...d, width: 0, depth: 0, lines }, o = made(core, t)
+    if (typeof o !== 'string' && size(o) <= ask + 0.5) { next = { ...t, depth: ask }; break }
+  }
+  const o = made(core, next)
+  return typeof o === 'string' ? d : size(o) > ask + 0.5 ? { ...next, [key]: tidy(size(o)) } : next
+}
+
+/** As many of one size as go in a holder that stays the size it is. `next` is the holder with that size in row `i`.
+ *  Every try is laid out for real, so gaps, labels and the other groups all count. */
+export function fillUp(core: Core, was: RackDesign, next: RackDesign, i: number): { rack: RackDesign; n: number; full: boolean } | string {
+  const b = was.base, grid = b.kind === 'grid', now = was.sizes.length ? made(core, was) : '', past = (k: number) => grid ? b.over[k] + b.over[k + 2] : 0
+  const [width, depth] = ([['width', 0], ['depth', 1]] as const).map(([key, k]) => was[key] > 0 ? grid ? under(was[key], b) : was[key] : typeof now === 'string' ? 0 : tidy(now.size[k] - past(k)))
+  if (!width || !depth) return 'Set the width and depth first, under Holder size. Then this fills it.'
+  const name = next.sizes[i].size, cap = 200 - count({ ...next, sizes: next.sizes.filter((_, k) => k !== i) })
+  if (cap < 1) return 'One organizer holds up to 200 tools, and the other groups take them all.'
+  let n = 0
+  try { n = core.most({ ...next, width, depth }, i) } catch (e) { return (e as Error).message }
+  if (!n) return next.sizes.length > 1 ? `There is no room for ${name} beside the others at this size. Make the holder bigger or remove some.` : `This holder is too small for even one ${name}.`
+  return { rack: { ...next, width, depth, sizes: next.sizes.map((s, k) => k === i ? { ...s, qty: n } : s) }, n, full: n === cap }
+}
+
+/** Pulls sides of a holder in the drawer. The sides and distances are the drawer's. */
+export function pullRack(core: Core, p: Project, id: string, sides: Four, dx: number, dy: number, bite = 0): Altered {
+  const item = p.items.find(i => i.id === id), b = item && block(core, item, p.unit)
+  if (!item || !b || item.design.kind === 'bin') return { p, why: '' }
+  const r = outline(b), low: [boolean, boolean] = [false, false]
+  let next = item.design as RackDesign
+  for (const s of [0, 1, 2, 3]) if (sides[s]) {
+    const a = s % 2, own = (s - item.turn + 4) % 4, k = (own % 2) as 0 | 1
+    low[k] = own < 2
+    next = stretched(core, next, k, r[a + 2] - r[a] + (s < 2 ? -1 : 1) * (a ? dy : dx), bite)
+  }
+  return alter(core, p, id, next, low)
+}
+
+/** Makes a holder as wide as the open space around it, or as the printer allows, and only as deep as its tools need. */
+export function spread(core: Core, p: Project, id: string, at: Rect): Altered {
+  const item = p.items.find(i => i.id === id), me = item && block(core, item, p.unit)
+  if (!item || !me || item.design.kind === 'bin') return { p, why: '' }
+  const k = item.turn % 2, b = item.design.base, open = Math.min(at[k + 2] - at[k], Math.max(p.printer[0], p.printer[1]))
+  const design = { ...item.design, base: { ...b, over: none }, width: b.kind === 'grid' ? under(open, b) : tidy(open), depth: 0 }, o = made(core, design)
+  if (typeof o === 'string') return { p, why: o }
+  const now = outline(me), put = (a: number, long: number) => Math.max(at[a], Math.min(now[a], at[a + 2] - long)), [w, d] = k ? [o.size[1], o.size[0]] : o.size
+  const q = settle(core, { ...p, items: p.items.map(i => i.id === id ? { ...i, design, x: put(0, w), y: put(1, d) } : i) }, id)
+  const same = JSON.stringify(q.items.find(i => i.id === id)) === JSON.stringify(item)
+  return worse(core, q, p, id) ? { p, why: 'These tools need more room than there is here.' } : { p: same ? p : q, why: '' }
+}
+
 /** Stretches bins into gaps too narrow for a bin of their own. Wider openings stay, and so do sizes the printer can't make. */
 export function closeGaps(core: Core, p: Project, bed: [number, number]): Project {
   const fits = (r: Rect) => { const [w, d] = [r[2] - r[0], r[3] - r[1]]; return (w <= bed[0] && d <= bed[1]) || (w <= bed[1] && d <= bed[0]) }
@@ -167,7 +316,13 @@ export function closeGaps(core: Core, p: Project, bed: [number, number]): Projec
 /** Swaps between a grid baseplate and bins of any size. */
 export function regrid(core: Core, p: Project, grid: boolean): Project {
   const next = { ...p, drawer: { ...p.drawer, grid } }
-  if (!grid) return { ...next, items: p.items.map(i => ({ ...i, design: flat(i.design) })) }
+  if (!grid) return { ...next, items: p.items.map(i => {
+    // A rack may lose the spare part of its cells. It shrinks about its middle, so its tools stay where they were.
+    const item = { ...i, design: flat(i.design) }, was = block(core, i, p.unit), now = block(core, item, p.unit)
+    if (!was || !now) return item
+    const a = outline(was), b = outline(now)
+    return { ...item, x: i.x + (a[2] - a[0] - b[2] + b[0]) / 2, y: i.y + (a[3] - a[1] - b[3] + b[1]) / 2 }
+  }) }
   if (!core.plan(next.drawer, []).plate) return next
   // Each one goes to the nearest open seat, then to any open seat.
   const there: Block[] = []
@@ -189,6 +344,13 @@ export function regrid(core: Core, p: Project, grid: boolean): Project {
   }) }
 }
 
+/** On smaller cells a bin can get too small for its compartments. It takes the fewest more cells that hold them. */
+function roomy(core: Core, d: Design): Design {
+  if (d.kind !== 'bin' || typeof made(core, d) !== 'string') return d
+  const s = d.base.half ? 0.5 : 1, more = [[1, 0], [0, 1], [1, 1], [2, 0], [0, 2], [2, 1], [1, 2], [2, 2]].map(([x, y]) => ({ ...d, nx: d.nx + x * s, ny: d.ny + y * s }))
+  return more.find(d => typeof made(core, d) !== 'string') ?? d
+}
+
 /** Changes the drawer and carries the organizers along with its grid. */
 export function redraw(core: Core, p: Project, drawer: Drawer): Project {
   const was = core.plan(p.drawer, []), now = core.plan(drawer, [])
@@ -204,7 +366,7 @@ export function redraw(core: Core, p: Project, drawer: Drawer): Project {
     if (b.kind !== 'grid' || !both) return i
     // A new grid size keeps each organizer in the same cell.
     const k = drawer.pitch / p.drawer.pitch, to = (v: number, a: number, d: number) => k === 1 ? v + d : a + d + (v - a) * k
-    return { ...i, x: to(i.x, was.origin[0], dx), y: to(i.y, was.origin[1], dy), design: b.pitch === p.drawer.pitch ? feet(i.design, drawer) : i.design }
+    return { ...i, x: to(i.x, was.origin[0], dx), y: to(i.y, was.origin[1], dy), design: b.pitch === p.drawer.pitch ? roomy(core, feet(i.design, drawer)) : i.design }
   })
   return settle(core, { ...p, drawer, items })
 }
@@ -309,7 +471,15 @@ export const columns: Record<RackKind, Column[]> = {
 }
 
 /** What to measure on a tool. A cutter in its case is held by the case. */
-export const measured = (kind: RackKind, r: Rack) => kind === 'cutter' && r.hold === 'case' ? [...cases, ...columns.cutter.map(c => ({ ...c, main: false }))] : columns[kind]
+export const measured = (kind: RackKind, r: Rack) => kind === 'wrench' && r.ends !== 'combo' ? twoEnds : kind === 'cutter' && r.hold === 'case' ? [...cases, ...columns.cutter.map(c => ({ ...c, main: false }))] : columns[kind]
+const twoEnds: Column[] = [
+  { ...columns.wrench[0] },
+  { key: 'head_w', name: 'Front end width', short: 'Head', main: true, help: 'Widest point across the front end' },
+  { key: 'head_t', name: 'Front end thickness', short: 'Thick', main: true, help: 'Thickness of the front end' },
+  { key: 'box_od', name: 'Back end width', short: 'Back', main: false, help: 'Widest point across the back end' },
+  { key: 'box_t', name: 'Back end thickness', short: 'Back thick', main: false, help: 'Thickness of the back end' },
+  columns.wrench[5],
+]
 const cases: Column[] = [
   { key: 'case_w', name: 'Case width', short: 'Width', main: true, help: 'Widest point across the plastic case' },
   { key: 'case_h', name: 'Case height', short: 'Height', main: true, help: 'Height of the case lying down' },
@@ -324,9 +494,59 @@ export function ordered(rows: Row[], nominal: (size: string) => number, repeats 
 
 export function fromSet(s: ToolSet, rack: Rack): Rack {
   return {
-    ...rack, series: s.series ?? '', ...(s.cutter ? { cutter: s.cutter, title: s.cutter === rack.cutter ? rack.title : '', by_group: false } : {}), system: s.system, points: s.points || rack.points, drive: s.drive || rack.drive,
+    ...rack, series: s.series ?? '', ...(s.cutter ? { cutter: s.cutter, title: s.cutter === rack.cutter ? rack.title : '', by_group: false } : {}), ...(s.kind === 'wrench' ? { ends: 'combo' as const } : {}), system: s.system, points: s.points || rack.points, drive: s.drive || rack.drive,
     sizes: s.rows.map(r => ({ size: r.size, pins: Object.fromEntries(Object.entries(r.dims).map(([k, v]) => [k, { v, published: true }])) })),
   }
+}
+
+/** Rows for more sizes, with the maker's numbers when the list is still that maker's set. */
+export function published(kind: RackKind, rack: Rack, sets: ToolSet[], sizes: string[]): Row[] {
+  const same = (s: ToolSet) => rack.sizes.filter(r => { const o = s.rows.find(o => o.size === r.size); return o && Object.entries(o.dims).every(([k, v]) => r.pins[k]?.published && r.pins[k].v === v) }).length
+  const best = sets.filter(s => s.kind === kind && s.system === rack.system && (s.series ?? '') === rack.series && (kind !== 'socket' || s.drive === rack.drive)).map(s => ({ s, n: same(s) })).sort((a, b) => b.n - a.n)[0]
+  return sizes.map(size => {
+    const o = best?.n ? best.s.rows.find(r => r.size === size) : undefined
+    return { size, pins: o ? Object.fromEntries(Object.entries(o.dims).map(([k, v]) => [k, { v, published: true }])) : {} }
+  })
+}
+
+/** Sets a measurement on the first or last size and scales the sizes between.
+ *  The maker's numbers between give way. Anything the user measured stays. */
+export function scale(kind: RackKind, rack: Rack, key: string, end: 0 | 1, v: number | null): Rack {
+  const last = rack.sizes.length - 1, at = end ? last : 0
+  return { ...rack, sizes: rack.sizes.map((r, i) => {
+    const pins = { ...r.pins }
+    // The drive end of a straight socket is as wide as the rest, so it follows.
+    if (kind === 'socket' && key === 'od' && pins.drive_od?.published && pins.od && pins.drive_od.v <= pins.od.v + 0.001) delete pins.drive_od
+    if (i === at) { if (v === null) delete pins[key]; else pins[key] = { v } } else if (i > 0 && i < last && pins[key]?.published) delete pins[key]
+    return { ...r, pins }
+  }) }
+}
+
+/** Starts or ends the list at another size. New sizes come from `more`. */
+export function reach(rack: Rack, rows: ResolvedRow[], end: 0 | 1, size: string, nominal: (s: string) => number, expand: (t: string) => string[], more: (s: string[]) => Row[]): Rack {
+  const to = nominal(size), old = rack.sizes[end ? rack.sizes.length - 1 : 0], from = nominal(old.size), out = end ? to > from : to < from, hair = 0.001
+  if (Math.abs(to - from) < hair) return rack
+  if (out) {
+    const list = expand(end ? `${old.size} to ${size}` : `${size} to ${old.size}`).filter(s => Math.abs(nominal(s) - from) > hair)
+    return { ...rack, sizes: ordered([...rack.sizes, ...more(list)], nominal) }
+  }
+  const far = nominal(rack.sizes[end ? 0 : rack.sizes.length - 1].size)
+  if (end ? to < far - hair : to > far + hair) throw new Error('The first size must be smaller than the last.')
+  // The new end keeps the size it had, so the sizes between don't move.
+  const keep = rack.sizes.map((r, i) => ({ r, i })).filter(({ r }) => { const n = nominal(r.size); return end ? n <= to + hair : n >= to - hair })
+  const edge = end ? keep.at(-1)! : keep[0], cut = rack.sizes.filter(r => !keep.some(k => k.r === r))
+  const held = Object.fromEntries(Object.entries(rows[edge.i]?.dims ?? {}).filter(([k, c]) => c.s === 'between' && cut.some(r => r.pins[k])).map(([k, c]) => [k, { v: +c.v.toFixed(4) }]))
+  return { ...rack, sizes: keep.map(k => k === edge ? { ...k.r, pins: { ...held, ...k.r.pins } } : k.r) }
+}
+
+/** The joined compartments that make sense: inside the bin, and clear of each other. */
+export function joined(b: Bin): P4[] {
+  const out: P4[] = []
+  for (const [a, c, d, e] of b.merge) {
+    const m: P4 = [a, c, Math.min(d, b.cols.length - 1), Math.min(e, b.rows.length - 1)]
+    if (m[0] <= m[2] && m[1] <= m[3] && (m[0] !== m[2] || m[1] !== m[3]) && out.every(o => m[2] < o[0] || o[2] < m[0] || m[3] < o[1] || o[3] < m[1])) out.push(m)
+  }
+  return out
 }
 
 /** How many tools a rack holds. */

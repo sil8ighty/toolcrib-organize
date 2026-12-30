@@ -119,11 +119,11 @@ export interface Check { ok: boolean; text: string }
 export function verify(parts: Part[], e: Exported, print: Printed['check'][]): Check[] {
   const near = (a: number, b: number, tol: number) => Math.abs(a - b) <= tol * Math.max(Math.abs(b), 1)
   const total = e.parts.reduce((s, p) => s + p.facts.volume, 0), solids = e.parts.reduce((s, p) => s + p.facts.solids, 0)
-  const bodies = parts.every((p, i) => e.parts[i].facts.valid && (rides(p.role) || e.parts[i].facts.solids === 1))
+  const bodies = parts.every((p, i) => e.parts[i].facts.valid && (rides(p.role) || (p.role === 'foam' ? e.parts[i].facts.solids > 0 : e.parts[i].facts.solids === 1)))
   const off = parts.map((_, i) => Math.abs(e.parts[i].facts.volume / print[i].volume - 1))
   const worst = Math.max(...off)
   return [
-    { ok: bodies, text: bodies ? 'Each part is one valid solid' : 'A part is broken or in separate pieces' },
+    { ok: bodies, text: bodies ? solids === parts.length ? 'Each part is one valid solid' : 'Every piece is a valid solid' : 'A part is broken or in separate pieces' },
     { ok: worst < 0.01, text: worst < 0.01 ? `Two engines agree on volume within ${Math.max(worst * 100, 0.01).toFixed(2)}%` : 'The two engines disagree on volume, so something is missing' },
     { ok: e.back.valid && e.back.solids === solids && near(e.back.volume, total, 5e-4), text: 'STEP reads back as the same solids' },
     { ok: print.every(c => c.ok), text: 'Print meshes are closed, with no holes' },

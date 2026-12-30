@@ -5,13 +5,13 @@ import type { Manifold } from 'manifold-3d'
 import type { Exported } from '../src/engine/exact.worker.ts'
 import { verify, weld } from '../src/engine/files.ts'
 import type { Bin, Drawer, Output, Rect } from '../src/engine/types.ts'
-import { add, blocks, closeGaps, made, newId, outline, redraw, regrid, reshape, spin, type Project } from '../src/state.ts'
+import { add, alter, blocks, closeGaps, made, newId, outline, pullRack, rebase, redraw, regrid, reshape, spin, spread, type Project } from '../src/state.ts'
 import { engines } from './engines.ts'
 import { dice, random } from './random.ts'
 
 const [first, count, limit] = [+process.argv[2] || 1, +process.argv[3] || 20, (+process.argv[4] || 45) * 1000]
 const { core, mesh, solid } = await engines(), { bin, rack, drawer } = core.defaults(), sets = core.tools()
-const bad: string[] = [], began = performance.now(), tally = { drawers: 0, organizers: 0, pairs: 0, plates: 0, moves: 0, stretches: 0, freeBins: 0, closed: 0, arranged: 0, toWall: 0, resized: 0, overlapsFound: 0 }
+const bad: string[] = [], began = performance.now(), tally = { drawers: 0, organizers: 0, pairs: 0, plates: 0, moves: 0, stretches: 0, freeBins: 0, closed: 0, arranged: 0, edited: 0, refused: 0, holders: 0, holdersRefused: 0, toWall: 0, resized: 0, overlapsFound: 0 }
 
 for (let seed = first; seed < first + count && performance.now() - began < limit; seed++) {
   const r = dice(seed * 7919), num = (a: number, b: number) => +(a + r() * (b - a)).toFixed(2), int = (a: number, b: number) => a + Math.floor(r() * (b - a + 1)), yes = (p = 0.5) => r() < p
@@ -21,7 +21,7 @@ for (let seed = first; seed < first + count && performance.now() - began < limit
     pitch: yes(0.9) ? 42 : num(36, 60), half: yes(0.4), cols: yes(0.2) ? int(1, 8) : 0, rows: yes(0.2) ? int(1, 8) : 0, align_x: one(['left', 'center', 'right']), align_y: one(['front', 'center', 'back']), fill: yes(), magnet_h: num(1, 3), screws: yes(0.3),
   })
   try {
-    let p = { kind: 'drawer', bin, socket: rack, wrench: rack, collet: rack, cutter: rack, unit: 'mm', printer: [256, 256, 256], drawer: some(), items: [], drawers: [], at: '', editing: null } as Project
+    let p = { kind: 'drawer', bin, socket: rack, wrench: rack, collet: rack, cutter: rack, unit: 'mm', printer: [256, 256, 256], drawer: some(), items: [], drawers: [], at: '', editing: null, foam: core.defaults().foam } as Project
     for (let k = 0, n = int(2, 7); k < n; k++) {
       const d = random(seed * 50 + k, bin, rack, sets)
       if (typeof made(core, d) !== 'string') p = add(core, p, d)?.p ?? p
@@ -68,6 +68,34 @@ for (let seed = first; seed < first + count && performance.now() - began < limit
       // On its own, one may be put under a neighbor's tools. The app points that out.
       if (good() > was && a.moved.length > 1) say(`moving ${b.name} made a new problem`)
     }
+    for (let k = 0; k < 10; k++) { // Edit one bin on its own. Nothing else may change.
+      const i = one(p.items), b = i?.design.kind === 'bin' ? i.design : null
+      if (!b) continue
+      const g = b.base.kind === 'grid', size = (n: number) => g ? Math.max(1, n + int(-2, 2)) : Math.max(20, n + num(-60, 60))
+      const next = one<() => Bin>([
+        () => g ? { ...b, nx: size(b.nx) } : { ...b, width: size(b.width) }, () => g ? { ...b, ny: size(b.ny) } : { ...b, depth: size(b.depth) },
+        () => ({ ...b, cols: Array(int(1, 5)).fill(1), rows: Array(int(1, 3)).fill(1) }), () => ({ ...b, custom_height: true, height: num(8, 90) }), () => ({ ...b, scoop: yes(), tab: one(['none', 'full', 'left']) }),
+        () => ({ ...b, wall: num(0.8, 2.4), corner: num(0.5, 3.5) }), () => rebase(b, { ...b.base, kind: g ? 'flat' : 'grid' }), () => rebase(b, { ...b.base, half: !b.base.half }),
+      ])()
+      const was = blocks(core, p), r = alter(core, p, i.id, { ...next, kind: 'bin' }, [yes(), yes()]), touch = (l: typeof was) => { const m = l.find(o => o.id === i.id); if (!m) return 99; const a = outline(m); return l.filter(o => { const c = outline(o); return o !== m && a[0] < c[2] - 0.02 && c[0] < a[2] - 0.02 && a[1] < c[3] - 0.02 && c[1] < a[3] - 0.02 }).length }
+      if (r.p === p) { tally.refused++; continue }
+      if (r.p.items.some((o, n) => o.id !== i.id && o !== p.items[n])) say('editing one bin changed another')
+      if (touch(blocks(core, r.p)) > touch(was)) say(`editing a bin put it on a neighbor: ${JSON.stringify(b)} to ${JSON.stringify(next)}`.slice(0, 200))
+      p = r.p; tally.edited++
+    }
+    for (let k = 0; k < 4; k++) { // Pull a tool holder to size, or grow it. Its neighbors stay put and stay clear.
+      const i = one(p.items.filter(i => i.design.kind !== 'bin')), was = blocks(core, p), b = i && was.find(b => b.id === i.id)
+      if (!i || !b) continue
+      const room = core.grow(p.drawer, was, i.id), s = int(0, 3), sides = [0, 1, 2, 3].map(n => n === s) as [boolean, boolean, boolean, boolean]
+      const r = room && yes(0.4) ? spread(core, p, i.id, room) : pullRack(core, p, i.id, sides, num(-70, 70), num(-70, 70), 1)
+      if (r.p === p) { tally.holdersRefused++; continue }
+      const now = blocks(core, r.p), me = now.find(o => o.id === i.id)
+      if (!me) { say('a resized holder can no longer be built'); break }
+      const touch = (l: typeof was, m: Rect) => l.filter(o => { const c = outline(o); return o.id !== i.id && m[0] < c[2] - 0.02 && c[0] < m[2] - 0.02 && m[1] < c[3] - 0.02 && c[1] < m[3] - 0.02 }).length
+      if (r.p.items.some((o, n) => o.id !== i.id && o !== p.items[n])) say('resizing a holder changed something else')
+      if (touch(now, outline(me)) > touch(was, outline(b))) say('resizing a holder put it on a neighbor')
+      p = r.p; tally.holders++
+    }
     if (yes(0.4)) { const n = closeGaps(core, p, [256, 256]); if (n !== p) tally.closed++; p = n }
     if (yes(0.3)) { // Another drawer size, which may be too small for everything.
       const was = p.items.length, small = good(), d = { ...p.drawer, width: Math.max(50, p.drawer.width + num(-30, 120)), depth: Math.max(50, p.drawer.depth + num(-30, 120)) }
@@ -109,11 +137,12 @@ for (let seed = first; seed < first + count && performance.now() - began < limit
     stood.forEach((a, i) => {
       const flags = [...a.flagged].join()
       if (!/flat bottom|line up|made for|outside|too tight/.test(flags)) for (const q of plates) if (near(box(a.body), box(q))) { const v = mesh.overlap(a.body, q); if (v > 0.05) say(`${a.b.name} cuts ${v.toFixed(2)} mm3 into the plate`) }
+      // The planner counts 0.01 mm as rounding and not a clash (`hits` in drawer.rs).
       for (const o of stood.slice(i + 1)) {
         const said = [...a.flagged].some(t => o.flagged.has(t))
         const [x, y] = [[a.body, ...a.tools], [o.body, ...o.tools]]
         if (said) { tally.overlapsFound++; continue }
-        for (const m of x) for (const n of y) if (near(box(m), box(n))) { tally.pairs++; const v = mesh.overlap(m, n); if (v > 0.01) say(`${a.b.name} and ${o.b.name} touch by ${v.toFixed(2)} mm3 with no warning`) }
+        for (const m of x) for (const n of y) if (near(box(m), box(n))) { tally.pairs++; const v = mesh.overlap(m, n), c = v > 0.01 && m.intersect(n).boundingBox(); if (c && Math.min(c.max[0] - c.min[0], c.max[1] - c.min[1]) > 0.0101) say(`${a.b.name} and ${o.b.name} touch by ${v.toFixed(2)} mm3 with no warning`) }
       }
     })
     tally.drawers++; tally.organizers += p.items.length

@@ -1,5 +1,6 @@
 // Mirrors core/src/recipe.rs, bin.rs and tools.rs.
 export type P2 = [number, number]
+export type P4 = [number, number, number, number]
 export type P3 = [number, number, number]
 export type Seg = { line: P2 } | { arc: [P2, P2] }
 export interface Loop { start: P2; segs: Seg[] }
@@ -18,7 +19,7 @@ export type Node =
   | { op: 'at'; item: Node; at: P3[] }
   | { op: 'place'; item: Node; m: number[] }
 
-export type Role = 'print' | 'rim' | 'label' | 'divider' | 'lid'
+export type Role = 'print' | 'foam' | 'rim' | 'label' | 'divider' | 'lid'
 export interface Part { name: string; role: Role; count: number; copies: P3[]; node: Node; color?: string }
 export interface Reference { name: string; row: number; node: Node }
 export interface Note { level: 'warn' | 'info'; text: string; rows?: number[] }
@@ -40,10 +41,13 @@ export interface Base {
 export interface Bin extends Rim {
   base: Base; nx: number; ny: number; width: number; depth: number; units: number; custom_height: boolean; height: number
   wall: number; floor: number; corner: number; fillet: number; lip: 'stack' | 'none'
-  cols: number[]; rows: number[]; divider: number; divider_drop: number; removable: boolean; divider_fit: number
+  cols: number[]; rows: number[]; divider: number;
+  /** Compartments joined into one: first column and row, then last, counted from the front left. */
+  merge: P4[]
+  divider_drop: number; removable: boolean; divider_fit: number
   scoop: boolean; scoop_r: number; scoop_flush: boolean; slope: number
   tab: 'none' | 'full' | 'left' | 'center' | 'right'; tab_depth: number; tab_width: number; tab_angle: number
-  labels: string[]; label_style: Label; label_size: number
+  labels: string[]; label_style: Label; label_size: number; front: string; front_size: number
   cutouts: [boolean, boolean, boolean, boolean]; cutout_width: number; cutout_depth: number
   vents: boolean; vent_size: number; lid: 'none' | 'flat' | 'stack'; lid_fit: number; edge: EdgeStyle; edge_size: number
 }
@@ -79,7 +83,7 @@ export interface Plan {
   troubles: { id: string; level: 'warn' | 'info'; text: string }[]; notes: Note[]; strips: Rect[]; empty: number
 }
 export interface Pin { v: number; published?: boolean }
-export interface Row { size: string; label?: string | null; pins: Record<string, Pin>; /** How many, for cutters. */ qty?: number }
+export interface Row { size: string; label?: string | null; pins: Record<string, Pin>; /** How many of them. */ qty?: number }
 export interface Rack extends Rim {
   base: Base; system: 'mm' | 'in'; sizes: Row[]; lines: number; small_first: boolean
   fit: number; gap: number; seat: number; step: number; hex: 'up' | 'down'; points: number; drive: number
@@ -90,9 +94,13 @@ export interface Rack extends Rim {
   series: string
   hold: 'lay' | 'case' | 'stand'; cutter: Cutter; sunk: number; tip_up: boolean; finger: number; title: string
   /** Cutters: a row for each group, the most in one row, and a label on every one. */
-  by_group: boolean; wrap: number; label_each: boolean
+  by_group: boolean; wrap: number; label_each: boolean; label_len: boolean
+  /** Outside size asked for, or 0 to suit the tools. */
+  width: number; depth: number
+  drain: boolean; drain_d: number; sit: number
+  ends: 'combo' | 'open' | 'box'; label_back: boolean; rail: number
 }
-export type Cutter = 'mill' | 'ball' | 'chamfer' | 'drill'
+export type Cutter = 'mill' | 'ball' | 'chamfer' | 'drill' | 'spot' | 'reamer' | 'tap'
 export type Design = ({ kind: 'bin' } & Bin) | ({ kind: 'socket' | 'wrench' | 'collet' | 'cutter' } & Rack)
 
 export interface ToolSet {
@@ -103,3 +111,36 @@ export interface ToolSet {
 
 export interface MeshData { positions: Float32Array; normals: Float32Array; indices: Uint32Array }
 export interface Shown { name: string; role: Role | 'tool' | 'plate'; count: number; copies?: P3[]; row?: number; mesh: MeshData; edges?: Float32Array; volume: number; color?: string }
+
+// Mirrors core/src/foam.rs, photo.rs and trace.rs.
+/** Closed outline: x, y and the bulge of the piece that follows. 0 is a line, 1 a half circle to the left. */
+export type Outline = P3[]
+export interface Form { kind: 'rect' | 'round' | 'slot'; w: number; l: number; r: number }
+/** A shape that can be cut, centered on zero with its long side front to back. */
+export interface FoamTool { id: string; name: string; outline: Outline; form: Form | null; thick: number; /** Its picture, and the millimetres that covers. */ pic?: { id: string; area: Rect } }
+export interface FoamItem { id: string; tool: string; x: number; y: number; turn: number; flip: boolean; /** 0 cuts all the way through. */ depth: number; clear: number; grip: 'none' | 'both' | 'left' | 'right'; grip_d: number; grip_at: number }
+export interface FoamLabel { id: string; text: string; of: string | null; x: number; y: number; turn: number; size: number }
+export interface Foam {
+  /** Left to right, front to back, and thickness. */
+  w: number; d: number; h: number; corner: number; top: number; top_color: string; base_color: string
+  make: 'foam' | 'print'; bit: number; web: number; label_depth: number
+  tools: FoamTool[]; items: FoamItem[]; labels: FoamLabel[]
+  /** Room given to newly placed tools. */
+  fit?: number
+}
+export interface FoamCut { id: string; depth: number; through: boolean; loops: Outline[]; tool: Outline; bounds: Rect }
+export interface Board {
+  cuts: FoamCut[]; levels: { depth: number; through: boolean; shapes: Outline[][] }[]
+  labels: { id: string; loops: Outline[]; room: [number, number, number, number, number] }[]
+  notes: { level: 'warn' | 'info'; text: string; ids: string[] }[]; web: number
+}
+export type Quad = [P2, P2, P2, P2]
+export type Known =
+  | { kind: 'coin'; at: P2; a: number; b: number; rot: number; d: number; t: number }
+  | { kind: 'rect'; pts: Quad; w: number; l: number }
+  | { kind: 'line'; pts: [P2, P2]; mm: number }
+export interface Lens { w: number; h: number; f35: number | null; height: number | null }
+export interface PhotoView { m: number[]; cam: P3; tilt: number; fine: number; error: number; sure: boolean; /** 1 when the typed shape of a sheet matches the photo. */ stretch: number }
+export interface Traced { outline: Outline; at: P2; turn: number; length: number; width: number }
+export interface Trace { pts: P2[]; area: number; clipped: boolean; /** Center, half axes, turn, and how far off an oval it is. */ oval: [number, number, number, number, number, number] }
+export interface Found { pieces: Trace[]; quads: Quad[]; rough: number }

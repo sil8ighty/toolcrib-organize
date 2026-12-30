@@ -111,12 +111,37 @@ impl Gauge {
     }
 }
 
+/// Diameter in mm of a thread named "M6", "M10x1.25", "1/4-20" or "#10-32 UNF".
+/// Pipe threads are left out, because their names are not their diameters.
+fn thread(s: &str) -> Option<f64> {
+    let s = s.trim().to_ascii_uppercase();
+    if let Some(m) = s.strip_prefix('M') {
+        let (d, pitch) = m.split_once('X').map_or((m, None), |(d, p)| (d, Some(p)));
+        let plain = |t: &str| t.trim().parse::<f64>().ok().filter(|v| *v > 0.0 && *v < 200.0 && !t.contains(['E', '+']));
+        let d = plain(d)?;
+        return pitch.is_none_or(|p| plain(p).is_some_and(|p| p < d)).then_some(d);
+    }
+    let body = ["UNC", "UNF", "UNEF"].iter().find_map(|e| s.strip_suffix(e)).unwrap_or(&s);
+    let (size, count) = body.trim().rsplit_once('-')?;
+    let count: f64 = count.trim().parse::<u32>().ok()?.into();
+    let inches = match size.strip_prefix('#') {
+        Some(n) => 0.060 + 0.013 * n.trim().parse::<u32>().ok().filter(|n| *n <= 14)? as f64,
+        None if size.contains('/') => parse_len(size, Unit::In)? / INCH,
+        None => return None,
+    };
+    // No standard thread is coarser than this, so "1/2-4" is still a range.
+    (4.3..=80.0).contains(&(count * inches)).then_some(inches * INCH)
+}
+
 /// Nominal size in mm: "10" in a metric set, "3/8" or "1" in an inch set,
 /// "#7" and "F" in either. ER sizes sort by their number.
 pub fn nominal(size: &str, system: Unit) -> Option<f64> {
     let s = size.trim();
     if let Some(g) = Gauge::parse(s) {
         return Some(g.inches() * INCH);
+    }
+    if let Some(d) = thread(s) {
+        return Some(d);
     }
     let s = s.strip_prefix("ER").or(s.strip_prefix("er")).unwrap_or(s);
     parse_len(s, system).filter(|v| *v > 0.0)
@@ -168,6 +193,10 @@ pub fn expand(text: &str, system: Unit) -> Result<Vec<String>, String> {
         let bad = || format!("\"{part}\" is not a size or a range");
         if let Some(g) = Gauge::parse(body) {
             out.push(g.name());
+            continue;
+        }
+        if thread(body).is_some() {
+            out.push(body.to_string());
             continue;
         }
         let ends = body.split_once(" to ").or(body.split_once('–')).or(body.split_once('-'));
@@ -295,6 +324,17 @@ mod tests {
         assert!(expand("#1-F", Unit::In).is_err() && nominal("#81", Unit::In).is_none());
         // Both run evenly from small to large.
         assert!(NUMBERS.windows(2).all(|w| w[0] > w[1]) && LETTERS.windows(2).all(|w| w[0] < w[1]));
+    }
+
+    #[test]
+    fn taps_are_named_by_their_threads() {
+        let mm = |s: &str| nominal(s, Unit::In).map(|v| (v * 1e4).round() / 1e4);
+        assert_eq!((mm("M6"), mm("m10x1.25"), mm("1/4-20")), (Some(6.0), Some(10.0), Some(6.35)));
+        assert_eq!((mm("#10-32"), mm("#4-40 UNC"), mm("1-1/2-6")), (Some(4.826), Some(2.8448), Some(38.1)));
+        assert_eq!((mm("1/4-18 NPT"), mm("M6x9"), mm("M")), (None, None, Some(7.493)));
+        assert_eq!(expand("M3, M4x0.7, 1/4-20, #10-32", Unit::Mm).unwrap(), ["M3", "M4x0.7", "1/4-20", "#10-32"]);
+        assert_eq!(expand("1/4-1/2", Unit::In).unwrap().len(), 5);
+        assert_eq!(expand("1/2-4", Unit::In).unwrap().len(), 57);
     }
 
     /// "10 to 14 have the same diameter", then they grow.

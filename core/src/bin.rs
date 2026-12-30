@@ -192,6 +192,9 @@ pub struct Bin {
     /// Relative widths of the compartments, for example [1, 1, 2].
     pub cols: Vec<f64>,
     pub rows: Vec<f64>,
+    /// Compartments joined into one: first column and row, then last. Columns
+    /// count from the left and rows from the front, both from 0.
+    pub merge: Vec<[usize; 4]>,
     pub divider: f64,
     /// How far the dividers stop below the rim.
     pub divider_drop: f64,
@@ -216,6 +219,10 @@ pub struct Bin {
     /// "raised", "top", "inlay" or "engraved", as on a rack
     pub label_style: String,
     pub label_size: f64,
+
+    /// Text cut into the outside of the front wall.
+    pub front: String,
+    pub front_size: f64,
 
     /// Finger cutouts: front, back, left, right.
     pub cutouts: [bool; 4],
@@ -257,6 +264,7 @@ impl Default for Bin {
             lip: "stack".into(),
             cols: vec![1.0],
             rows: vec![1.0],
+            merge: vec![],
             divider: 1.2,
             divider_drop: 0.0,
             removable: false,
@@ -272,6 +280,8 @@ impl Default for Bin {
             labels: vec![],
             label_style: "raised".into(),
             label_size: 6.0,
+            front: String::new(),
+            front_size: 10.0,
             cutouts: [false; 4],
             cutout_width: 0.5,
             cutout_depth: 15.0,
@@ -302,6 +312,9 @@ fn split(size: f64, shares: &[f64], gap: f64) -> Vec<(f64, f64)> {
         })
         .collect()
 }
+
+/// How deep the front text is cut.
+const FRONT: f64 = 0.4;
 
 pub struct Built {
     pub parts: Vec<Part>,
@@ -431,10 +444,24 @@ impl Bin {
         let mut tab_reach = 0.0;
         let mut cavities = vec![];
         let mut texts = vec![];
-        let mut k = 0;
+        let joined = if removable { vec![] } else { self.joined(cols.len(), rows.len()) };
+        if removable && !self.merge.is_empty() {
+            notes.push(info("Compartments are not joined, because slide-in dividers run the whole width."));
+        }
         // Compartments are numbered from the back left, the way a person reads them.
-        for (j, &(y0, y1)) in rows.iter().enumerate().rev() {
-            for &(x0, x1) in &cols {
+        // A joined one keeps the number of its back left corner.
+        for j in (0..rows.len()).rev() {
+            for i in 0..cols.len() {
+                let [i0, j0, i1, j1] = joined
+                    .iter()
+                    .copied()
+                    .find(|m| (m[0]..=m[2]).contains(&i) && (m[1]..=m[3]).contains(&j))
+                    .unwrap_or([i, j, i, j]);
+                if (i, j) != (i0, j1) {
+                    continue;
+                }
+                let k = (rows.len() - 1 - j) * if removable { self.cols.len() } else { cols.len() } + i;
+                let (x0, x1, y0, y1) = (cols[i0].0, cols[i1].1, rows[j0].0, rows[j1].1);
                 let (cw, cd) = (x1 - x0, y1 - y0);
                 let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
                 let cavity = Node::Pocket {
@@ -455,10 +482,10 @@ impl Bin {
                 if inner != Edge::Sharp && (level || many) {
                     let hold = |outer: bool| if outer && !level { inner.size() + 0.3 } else { 0.0 };
                     let (l, r) = (x0 + hold(x0 < 0.05 - iw / 2.0), x1 - hold(x1 > iw / 2.0 - 0.05));
-                    let (f, b) = (y0 + hold(j == 0), y1 - hold(j == rows.len() - 1));
+                    let (f, b) = (y0 + hold(j0 == 0), y1 - hold(j == rows.len() - 1));
                     cavity.push(flare((l + r) / 2.0, (f + b) / 2.0, r - l, b - f, rc, h - drop, inner));
                 }
-                let front = if j == 0 { land } else { 0.0 };
+                let front = if j0 == 0 { land } else { 0.0 };
                 if slope > 0.0 {
                     let rise = (cd * deg(slope).tan()).min(top - floor - 2.0);
                     fill.push(prism(
@@ -598,7 +625,6 @@ impl Bin {
                     fill.extend(self.guides(iw, y0, y1, floor, top, (deep(j == 0), deep(j == rows.len() - 1))));
                 }
                 cavities.push(cut(fuse(cavity), fill));
-                k += if removable { self.cols.len() } else { 1 };
             }
         }
 
@@ -692,6 +718,10 @@ impl Bin {
                 &mut tools,
                 &mut notes,
             );
+        }
+
+        if let Some(t) = self.front_text(w, d, z0.max(1.0) + 0.8, h - 1.0, body_top, &mut notes) {
+            tools.push(t);
         }
 
         let mut body = Node::Cut {
@@ -825,6 +855,58 @@ impl Bin {
         })
     }
 
+    /// The joined compartments that make sense: inside the bin, and clear of each other.
+    fn joined(&self, nx: usize, ny: usize) -> Vec<[usize; 4]> {
+        let mut out: Vec<[usize; 4]> = vec![];
+        for &[a, b, c, d] in &self.merge {
+            let m = [a, b, c.min(nx - 1), d.min(ny - 1)];
+            let clear = |o: &[usize; 4]| m[2] < o[0] || o[2] < m[0] || m[3] < o[1] || o[3] < m[1];
+            if m[0] <= m[2] && m[1] <= m[3] && (m[0], m[1]) != (m[2], m[3]) && out.iter().all(clear) {
+                out.push(m);
+            }
+        }
+        out
+    }
+
+    /// Text to cut into the front wall, held to the height between lo and hi.
+    fn front_text(&self, w: f64, d: f64, lo: f64, hi: f64, top: f64, notes: &mut Vec<Note>) -> Option<Node> {
+        let s = self.front.trim();
+        if s.is_empty() {
+            return None;
+        }
+        if self.wall < FRONT + 0.4 {
+            notes.push(warn("The front text needs walls at least 0.8 mm thick, so it was left off."));
+            return None;
+        }
+        let hi = if self.cutouts[0] {
+            hi.min(top - self.cutout_depth.max(3.0) - 1.0)
+        } else {
+            hi
+        };
+        let first = text::layout(s, 10.0)?;
+        // Marks such as "/" stand taller than the letters.
+        let cap = self
+            .front_size
+            .clamp(2.0, 60.0)
+            .min((hi - lo) * 10.0 / first.tall)
+            .min((w - 2.0 * R_OUT - 2.0) * 10.0 / first.width);
+        if cap < 2.0 {
+            notes.push(warn("There is no room for the front text, so it was left off."));
+            return None;
+        }
+        if cap < 3.0 {
+            notes.push(warn(format!("The front text is only {} tall. Under 3 mm rarely prints cleanly.", both(cap))));
+        } else if cap + 0.05 < self.front_size {
+            notes.push(info(format!("The front text was held to {} tall to fit.", both(cap))));
+        }
+        let t = text::layout(s, cap)?;
+        Some(Node::Place {
+            item: Box::new(t.solid(0.0, 0.0, 0.0, FRONT + 1.0)),
+            // Read from the front: across, then up, cutting inwards from outside.
+            m: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, FRONT - d / 2.0, 0.0, 1.0, 0.0, (lo + hi) / 2.0],
+        })
+    }
+
     fn dividers_on_grid(&self, spans: &[(f64, f64)], size: f64, n: f64) -> bool {
         n.fract() == 0.0
             && spans.windows(2).all(|s| {
@@ -946,7 +1028,7 @@ impl Bin {
         let (px, pz) = (s + web, (s + web) * 0.75f64.sqrt());
         let before = tools.len();
         for side in 0..4 {
-            if side == 0 && scoop {
+            if side == 0 && (scoop || !self.front.trim().is_empty()) {
                 continue;
             }
             let hi = if side == 1 { hi_back } else { hi };
@@ -1052,5 +1134,32 @@ pub fn lip_cut(w: f64, d: f64, h: f64) -> Node {
             s(0.0, R_OUT, h + 4.4),
             s(0.0, R_OUT, h + 5.0),
         ],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn joined_compartments_stay_inside_and_apart() {
+        let b = Bin {
+            merge: vec![[0, 0, 1, 0], [1, 0, 2, 1], [2, 1, 9, 9], [5, 5, 6, 6], [0, 1, 0, 1]],
+            ..Bin::default()
+        };
+        // The second cuts into the first, the fourth is outside, and the last is one cell.
+        assert_eq!(b.joined(4, 2), [[0, 0, 1, 0], [2, 1, 3, 1]]);
+    }
+
+    #[test]
+    fn front_text_shrinks_to_fit_or_says_why_not() {
+        let say = |b: Bin| b.build().unwrap().notes.iter().map(|n| n.text.clone()).collect::<Vec<_>>().join(" ");
+        let b = Bin {
+            front: "M4 BOLTS".into(),
+            front_size: 60.0,
+            ..Bin::default()
+        };
+        assert!(say(b.clone()).contains("held to"));
+        assert!(say(Bin { wall: 0.6, ..b }).contains("at least 0.8 mm"));
     }
 }

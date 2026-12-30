@@ -148,6 +148,27 @@ pub struct Text {
     pub tall: f64,
 }
 
+thread_local! {
+    static WIDTHS: std::cell::RefCell<std::collections::HashMap<(String, u64), f64>> = Default::default();
+}
+
+/// How wide a text is, or 0 when nothing of it prints. Remembered, because
+/// trying out layouts asks for the same few labels thousands of times.
+pub fn width(s: &str, cap: f64) -> f64 {
+    let key = (s.to_string(), cap.to_bits());
+    if let Some(w) = WIDTHS.with_borrow(|m| m.get(&key).copied()) {
+        return w;
+    }
+    let w = layout(s, cap).map_or(0.0, |t| t.width);
+    WIDTHS.with_borrow_mut(|m| {
+        if m.len() > 2000 {
+            m.clear();
+        }
+        m.insert(key, w);
+    });
+    w
+}
+
 /// Lays out one line with capitals `cap` mm high, centred on the origin.
 pub fn layout(s: &str, cap: f64) -> Option<Text> {
     let face = Face::parse(FONT, 0).ok()?;
@@ -207,8 +228,8 @@ impl Text {
         self.turned(x, y, z, h, 0.0)
     }
 
-    /// The same, turned anticlockwise by `a`.
-    pub fn turned(&self, x: f64, y: f64, z: f64, h: f64, a: f64) -> Node {
+    /// Its curves in place, one list per letter with the outside first.
+    pub fn outlines(&self, x: f64, y: f64, a: f64) -> Vec<Vec<Loop>> {
         let (dx, dy, (s, c)) = (self.width / 2.0, self.height / 2.0, a.sin_cos());
         let m = |p: &P2| {
             let (u, v) = (p[0] - dx, p[1] - dy);
@@ -225,17 +246,13 @@ impl Text {
                 })
                 .collect(),
         };
-        fuse(
-            self.loops
-                .iter()
-                .map(|g| Node::Prism {
-                    axis: Axis::Z,
-                    at: z,
-                    h,
-                    loops: g.iter().map(shift).collect(),
-                })
-                .collect(),
-        )
+        self.loops.iter().map(|g| g.iter().map(shift).collect()).collect()
+    }
+
+    /// The same solid, turned anticlockwise by `a`.
+    pub fn turned(&self, x: f64, y: f64, z: f64, h: f64, a: f64) -> Node {
+        let axis = Axis::Z;
+        fuse(self.outlines(x, y, a).into_iter().map(|loops| Node::Prism { axis, at: z, h, loops }).collect())
     }
 }
 

@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useId, useState, type ReactNode } from 'react'
 import { icons } from './icons.ts'
 import { fmt, type Unit } from './state.ts'
 
@@ -59,8 +59,11 @@ export function Color(p: { label: string; value: string; set: (hex: string) => v
   </span></div>
 }
 
+/** Remembers which sections are open by title, for a panel that comes and goes. */
+export const Folds = createContext<Map<string, boolean> | null>(null)
+
 /** Section that folds, showing a summary of what is inside. */
 export function Section(p: { title: string; sum?: string; open?: boolean; children: ReactNode }) {
-  const [open, setOpen] = useState(p.open ?? false), id = useId()
-  return <section className="fold"><button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}><b>{p.title}</b><span className="mut">{open ? '' : p.sum}</span><Icon n="chev" s={13} /></button>{open && <div id={id} className="body">{p.children}</div>}</section>
+  const kept = useContext(Folds), [open, setOpen] = useState(kept ? kept.get(p.title) ?? false : p.open ?? false), id = useId()
+  return <section className="fold"><button type="button" aria-expanded={open} aria-controls={id} onClick={() => { kept?.set(p.title, !open); setOpen(!open) }}><b>{p.title}</b><span className="mut">{open ? '' : p.sum}</span><Icon n="chev" s={13} /></button>{open && <div id={id} className="body">{p.children}</div>}</section>
 }

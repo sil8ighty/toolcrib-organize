@@ -277,7 +277,8 @@ impl Rack {
                 wide.iter().map(|w| (w + flat).max(thin)).collect(),
             )
         };
-        (along, rail, shown, post)
+        let least = if self.rail.is_finite() { self.rail.clamp(0.0, 60.0) } else { 0.0 };
+        (along, rail.max(least), shown, post)
     }
 
     fn split(&self, nom: &[f64], v: &dyn Fn(&str, usize) -> f64, on: &[bool], deg: f64) -> Vec<Vec<usize>> {
@@ -321,13 +322,17 @@ impl Rack {
         let lean = if self.small_first { deg } else { -deg }.to_radians();
         let end = 4.0;
         let mut out: Vec<Line> = vec![];
-        let (mut across, mut limits) = (0f64, vec![]);
+        let (mut across, mut limits, mut spans) = (0f64, vec![], vec![]);
         for (l, &z) in lines.iter().zip(&axis) {
             // The rails hold the straight shank of the shortest wrench.
             let &i = l.iter().min_by(|a, b| v("length", **a).total_cmp(&v("length", **b))).unwrap();
             let far = v("length", i) / 2.0 - big(i) * 1.15 - rail / 2.0;
             if far < rail / 2.0 + 0.5 {
-                return Err("The shortest wrench has no straight shank left to rest on. Check its length and head width.".into());
+                return Err(if self.rail > 9.0 {
+                    "The rails are too long for the shortest wrench. Make them shorter.".into()
+                } else {
+                    "The shortest wrench has no straight shank left to rest on. Check its length and head width.".into()
+                });
             }
             let mut seats: Vec<Seat> = vec![];
             // Left and right walls of a slot at some height.
@@ -372,6 +377,7 @@ impl Rack {
                 .flat_map(body)
                 .fold((left, right), |r, p| (r.0.min(p[0] - 1.0), r.1.max(p[0] + 1.0)));
             across = across.max(hi - lo);
+            spans.push(hi - lo);
             let mid = (lo + hi) / 2.0;
             seats.iter_mut().for_each(|s| {
                 s.x -= mid;
@@ -397,6 +403,20 @@ impl Rack {
         let margin = Edge::parse(&self.edge, self.edge_size).most(1.2).size() + 2.0;
         let (w, d, nx, ny) = self.outline((across + 2.0 * margin).max(24.0), (back - front + 2.0 * margin).max(24.0));
         out.iter_mut().for_each(|l| l.y -= (front + back) / 2.0);
+        // A wider rack than needed shares the room out between the wrenches.
+        for (l, span) in out.iter_mut().zip(spans) {
+            let more = (w - 2.0 * margin - span).max(0.0);
+            if self.width > 0.0 && l.seats.len() > 1 && more > 0.01 {
+                let each = more / (l.seats.len() - 1) as f64;
+                for (k, s) in l.seats.iter_mut().enumerate() {
+                    let by = each * k as f64 - more / 2.0;
+                    s.x += by;
+                    s.tag += by;
+                }
+                l.left -= more / 2.0;
+                l.right += more / 2.0;
+            }
+        }
         Ok(Lay {
             lines: out,
             w,

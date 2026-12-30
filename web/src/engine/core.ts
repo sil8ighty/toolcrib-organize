@@ -1,10 +1,11 @@
-import type { Arranged, Bin, Block, Design, Drawer, Fit, Four, Moved, NewBin, Note, Output, P2, Piece, Plan, Rack, Rect, Spot, Stretch, ToolSet } from './types.ts'
+import type { Arranged, Bin, Block, Board, Design, Drawer, Fit, Foam, FoamItem, Four, Known, Lens, Moved, NewBin, Note, Output, P2, P3, Part, PhotoView, Piece, Plan, Rack, Rect, Spot, Stretch, ToolSet, Traced } from './types.ts'
 
 interface Exports {
   memory: WebAssembly.Memory
   core_alloc(len: number): number
   core_free(ptr: number, len: number): void
   core_call(ptr: number, len: number): bigint
+  core_look(ptr: number, len: number): bigint
 }
 
 /** The Rust core. Text in, text out; no shared state. */
@@ -31,8 +32,26 @@ export class Core {
     return reply.ok
   }
 
+  /** For requests that come with a picture. Used by the photo worker. */
+  look<T>(request: object, ...data: Uint8Array[]): { value: T; data: Uint8Array } {
+    const x = this.#x, head = new TextEncoder().encode(JSON.stringify(request)), size = 4 + head.length + data.reduce((n, d) => n + d.length, 0)
+    const at = x.core_alloc(size), into = new Uint8Array(x.memory.buffer, at, size)
+    new DataView(x.memory.buffer).setUint32(at, head.length, true); into.set(head, 4)
+    let o = 4 + head.length
+    for (const d of data) { into.set(d, o); o += d.length }
+    const packed = x.core_look(at, size)
+    x.core_free(at, size)
+    const ptr = Number(packed >> 32n), len = Number(packed & 0xffffffffn), out = new Uint8Array(x.memory.buffer, ptr, len).slice()
+    x.core_free(ptr, len)
+    const n = new DataView(out.buffer).getUint32(0, true), reply = JSON.parse(new TextDecoder().decode(out.subarray(4, 4 + n)))
+    if ('error' in reply) throw new Error(reply.error)
+    return { value: reply.ok, data: out.slice(4 + n) }
+  }
+
   build(design: Design): Output { return this.#call({ cmd: 'build', design }) }
-  defaults(): { bin: Bin; rack: Rack; drawer: Drawer } { return this.#call({ cmd: 'defaults' }) }
+  /** The most cutters of one row that go in the holder's width and depth. 0 when none do. */
+  most(rack: Rack, row: number): number { return this.#call({ cmd: 'most', rack, row }) }
+  defaults(): { bin: Bin; rack: Rack; drawer: Drawer; foam: Foam } { return this.#call({ cmd: 'defaults' }) }
   tools(): ToolSet[] { return this.#call({ cmd: 'tools' }) }
   /** Text such as "3/8", ".375 in" or "9.5mm" as millimetres. */
   length(text: string, unit: 'mm' | 'in'): number { return this.#call({ cmd: 'length', text, unit }) }
@@ -64,4 +83,16 @@ export class Core {
   /** Bins of any size that fill all open space in a drawer without a plate. */
   cover(drawer: Drawer, items: Block[], want: P2, bed: P2): Rect[] { return this.#call({ cmd: 'cover', drawer, items, want, bed }) }
   sizes(text: string, system: 'mm' | 'in'): string[] { return this.#call({ cmd: 'sizes', text, system }) }
+  /** Pockets, labels and warnings of a foam board. */
+  foam(foam: Foam): Board { return this.#call({ cmd: 'foam', foam }) }
+  /** Its solid parts: by color to look at, or whole to make. With `bed` it is split to fit a printer. */
+  solid(foam: Foam, whole: boolean, bed: P2 | null): Part[] { return this.#call({ cmd: 'solid', foam, whole, bed }) }
+  /** An open place for one more pocket: x, y and turn. */
+  place(foam: Foam, item: FoamItem): P3 | null { return this.#call({ cmd: 'place', foam, item }) }
+  /** New places for everything, and what did not go in. */
+  pack(foam: Foam): { items: FoamItem[]; left: string[] } { return this.#call({ cmd: 'pack', foam }) }
+  sheet(foam: Foam, format: 'dxf' | 'svg' | 'pdf', inch: boolean, only: string | null = null): string { return this.#call({ cmd: 'sheet', foam, format, inch, only }) }
+  /** Scale and camera from something of known size in a photo. */
+  view(known: Known, lens: Lens): PhotoView { return this.#call({ cmd: 'view', known, lens }) }
+  shape(view: PhotoView, pts: P2[], thick: number, tol: number, straight = false): Traced { return this.#call({ cmd: 'shape', view, pts, thick, tol, straight }) }
 }

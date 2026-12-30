@@ -2,13 +2,16 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { packDrawer, slug, tooBig, type DrawerKind, type Used } from './engine/pack.ts'
 import type { Bin, Design, Drawer, Output, P2, Part, Rect, Reference, Shown } from './engine/types.ts'
 import { mesher } from './engine/workers.ts'
-import { Check, Count, Entry, Icon, Length, Pick, Section } from './fields.tsx'
-import { download, Line, Sheet, type Job, type Mode } from './shared.tsx'
-import { add, block, blocks, called, closeGaps, design, dropShelf, footed, lifted, made, matrix, newId, newShelf, openShelf, outline, plainRim, redraw, regrid, reshape, shelves, sized, spin, taller, type DesignKind, type Placed, type Project } from './state.ts'
+import { Check, Count, Entry, Folds, Icon, Length, Pick, Section } from './fields.tsx'
+import { BinHeight, BinInside, BinOutside } from './panels.tsx'
+import { download, Line, Name, Sheet, type Job, type Mode } from './shared.tsx'
+import { add, alter, block, blocks, called, closeGaps, design, dropShelf, footed, lifted, made, matrix, newId, newShelf, openShelf, outline, plainRim, pullRack, redraw, regrid, reshape, resize, shelves, sized, spin, spread, taller, type Altered, type DesignKind, type Placed, type Project } from './state.ts'
 import type { Ghost, Sides, Stood } from './viewport.ts'
 
 /** Meshes by design, kept while the app is open. */
 const meshes = new Map<string, { shown: Shown[]; clash: number }>()
+/** Which of a selected bin's settings are open. They stay that way from bin to bin. */
+const folds = new Map([['Size', true], ['Compartments', true]])
 /** Smallest side a drawn bin may have. */
 const LEAST = 19.9
 const kindName: Record<DesignKind, string> = { bin: 'Bin', socket: 'Sockets', wrench: 'Wrenches', collet: 'Collets', cutter: 'Cutters' }
@@ -56,12 +59,18 @@ export function DrawerMode({ core, p, set, view, read, show, menu, setMenu, mess
   const loaded = [...jobs.keys()].filter(k => meshes.has(k)).length, ready = loaded === jobs.size
 
   // Put it all on screen. The old plate stays up until the new one is built.
-  const lastPlates = useRef<Stood[]>([]), framed = useRef(false)
+  const lastPlates = useRef<Stood[]>([]), framed = useRef(false), last = useRef(new Map<string, { shown: Shown[]; w: number; d: number }>())
   const pose = (i: Placed, x = i.x, y = i.y) => { const b = spots.find(s => s.id === i.id)!; return { x, y, turn: i.turn, w: b.w, d: b.d, z: plan && b.grid && plan.plate ? plan.floor : 0 } }
   const draw = () => {
     if (!view || !plan || !plates) return
     if (plateKeys.every(k => meshes.has(k))) lastPlates.current = plates.pieces.flatMap((x, i) => x.at.map(a => ({ shown: meshes.get(plateKeys[i])!.shown, pose: { ...a, z: 0, w: x.size[0], d: x.size[1] } })))
-    const stood = items.flatMap(i => { const m = meshes.get(JSON.stringify(i.design)), b = spots.find(s => s.id === i.id); return b ? [{ id: i.id, shown: m?.shown ?? [], pose: pose(i), h: b.top }] : [] })
+    const stood = items.flatMap(i => {
+      const m = meshes.get(JSON.stringify(i.design)), b = spots.find(s => s.id === i.id), old = last.current.get(i.id)
+      if (!b) return []
+      if (m) last.current.set(i.id, { shown: m.shown, w: b.w, d: b.d })
+      // While a change is being built, the bin keeps its last shape if that still fits its place.
+      return [{ id: i.id, shown: m?.shown ?? (old && Math.abs(old.w - b.w) + Math.abs(old.d - b.d) < 0.01 ? old.shown : []), pose: pose(i), h: b.top }]
+    })
     view.drawer([drawer.width, drawer.depth, drawer.height], [...lastPlates.current, ...stood])
     if (!framed.current) { framed.current = true; view.look('iso') }
   }
@@ -87,7 +96,8 @@ export function DrawerMode({ core, p, set, view, read, show, menu, setMenu, mess
     if (s.moved.length > 1 || (was && outline(was).some((v, k) => Math.abs(v - s.moved[0].at[k]) > 1e-6))) set({ ...p, items: s.next }, tag); else draw()
   }
   const move = (id: string, x: number, y: number, tag = '') => set({ ...p, items: items.map(i => i.id === id ? { ...i, x, y } : i) }, tag)
-  const edit = (id: string) => { const i = items.find(i => i.id === id); if (i) set({ ...p, kind: i.design.kind, editing: id }) }
+  const pick = (id: string | null) => { setSel(id); setMessage('') }
+  const edit = (id: string) => { const i = items.find(i => i.id === id); if (i) { setMessage(''); set({ ...p, kind: i.design.kind, editing: id }) } }
   const remove = (id: string) => { set({ ...p, items: items.filter(i => i.id !== id) }); setSel(null) }
   const put = (d: Design, name?: string, turn = 0) => {
     const r = add(core, p, d, name, turn)
@@ -102,7 +112,8 @@ export function DrawerMode({ core, p, set, view, read, show, menu, setMenu, mess
   const turn = (id: string) => set(spin(core, p, id))
   useEffect(() => {
     if (!view) return
-    view.onPick = (_, id) => { setSel(id); setMessage('') }
+    view.onPick = (_, id) => { pick(id); if (id && pen) setPen(false) }
+    view.onOpen = edit
     view.onDrag = (id, dx, dy) => {
       const i = items.find(i => i.id === id), b = spots.find(b => b.id === id)
       if (!i || !b) return null
@@ -126,7 +137,8 @@ export function DrawerMode({ core, p, set, view, read, show, menu, setMenu, mess
       } else if (k === 'r' && !e.ctrlKey && !e.metaKey) turn(at.id)
       else if (k === 'delete' || k === 'backspace') { e.preventDefault(); remove(at.id) }
       else if (k === 'd' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); put(at.design, at.name, at.turn) }
-      else if (k === 'escape' && !pen) setSel(null)
+      else if (k === 'escape' && !pen) pick(null)
+      else if (k === 'enter' && !/^(BUTTON|INPUT)$/.test(t.tagName)) { e.preventDefault(); edit(at.id) }
     }
     addEventListener('keydown', key); return () => removeEventListener('keydown', key)
   })
@@ -168,9 +180,18 @@ export function DrawerMode({ core, p, set, view, read, show, menu, setMenu, mess
     const [w, d] = [next.width, next.depth], x = sides[0] ? drawer.width - w : 0, y = sides[1] ? drawer.depth - d : 0
     return [{ rect: [x, y, x + w, y + d], z: 0, h: next.height, ok: true, open: true, text: [w, d, next.height].map(show).join(' × ') }]
   }
+  const take = (r: Altered, tag = '') => { setMessage(r.why); if (r.p !== p) set(r.p, tag) }
+  /** A typed width or depth for a tool holder, as it stands in the drawer. */
+  const rackSize = (k: 0 | 1, mm: number) => { if (at && spot) { const r = outline(spot), by = mm - (r[k + 2] - r[k]); take(pullRack(core, p, at.id, [false, false, !k, !!k], k ? 0 : by, k ? by : 0), at.id + 'size' + k) } }
   const near = (v: number, lo: number, hi: number) => +Math.min(hi, Math.max(lo, Math.round(v / bite) * bite)).toFixed(3)
   const stretch = (sides: Sides, dx: number, dy: number, done: boolean): Ghost[] => {
     if (!at || !spot) return pull({ ...drawer, width: sides[0] || sides[2] ? near(drawer.width + (sides[0] ? -dx : dx), 50, 3000) : drawer.width, depth: sides[1] || sides[3] ? near(drawer.depth + (sides[1] ? -dy : dy), 50, 3000) : drawer.depth }, sides, done)
+    if (at.design.kind !== 'bin') {
+      const r = pullRack(core, p, at.id, sides, dx, dy, bite)
+      if (done) { take(r); if (r.p === p) draw(); return [] }
+      const b = block(core, r.p.items.find(i => i.id === at.id)!, p.unit) ?? spot
+      return [{ id: at.id, rect: outline(b), z: pose(at).z, h: b.top, ok: !r.why, text: r.why ? 'No room' : sizeText(outline(b)) }]
+    }
     const was = outline(spot), to = was.map((v, k) => v + (k % 2 ? dy : dx)) as Rect
     const moved = core.stretch(drawer, spots, { id: at.id, to, sides, link, step: bite }), next = reform(moved)
     const stuck = next.filter(i => moved.some(m => m.id === i.id)).map(i => made(core, i.design)).find(o => typeof o === 'string') as string | undefined
@@ -190,8 +211,10 @@ export function DrawerMode({ core, p, set, view, read, show, menu, setMenu, mess
     return [{ id: at.id, rect: outline(spot), z: pose(at).z, h: typeof o === 'string' ? spot.top : o.top, ok: typeof o !== 'string', text: show(typeof o === 'string' ? spot.top : o.top) }]
   }
   const redo = (d: Design) => { if (at) { set({ ...p, items: items.map(i => i.id === at.id ? { ...i, design: d } : i) }); setMessage('') } }
+  /** Changes the selected bin's own settings, and no other bin. */
+  const tune = (next: Bin, tag = '') => { if (!at) return; const r = alter(core, p, at.id, { ...next, kind: 'bin' }); setMessage(r.why); if (r.p !== p) set(r.p, tag && at.id + tag) }
   const canSize = at?.design.kind === 'bin' && !!spot
-  const roomy = useMemo(() => { try { return sel && canSize ? core.grow(drawer, spots, sel) : null } catch { return null } }, [core, drawer, spots, sel, canSize])
+  const roomy = useMemo(() => { try { return sel ? core.grow(drawer, spots, sel) : null } catch { return null } }, [core, drawer, spots, sel, canSize])
   /** Cells under the selected organizer, when it stands on the baseplate. */
   const seat = spot?.grid && plan?.plate && Math.abs(spot.pitch - drawer.pitch) < 0.01 ? core.fit(drawer, outline(spot), spot.half, spot.clearance) : null
   const grows = !!roomy && !!spot && outline(spot).some((v, k) => Math.abs(v - roomy[k]) > 0.1)
@@ -207,35 +230,18 @@ export function DrawerMode({ core, p, set, view, read, show, menu, setMenu, mess
   }
   const halves = split()
   const cut = () => { if (!at || !halves) return; const n = [sized(core, drawer, at, halves[0]), { ...sized(core, drawer, at, halves[1]), id: newId() }]; const no = n.map(i => made(core, i.design)).find(o => typeof o === 'string'); if (no) setMessage(no as string); else set({ ...p, items: items.flatMap(i => i.id === at.id ? n : [i]) }) }
-  /** A typed size: the right or back side moves first, then the other one if there is a wall in the way.
-   *  `cells` counts from the first cell, and leaves out what reaches past the grid. */
-  const exact = (k: 0 | 1, mm: number, cells = false) => {
-    if (!at || !spot) return
-    const past = (r: Rect) => cells ? core.fit(drawer, r, spot.half, spot.clearance)?.over ?? [0, 0, 0, 0] : [0, 0, 0, 0]
-    const size = (r: Rect) => r[k + 2] - r[k] - past(r)[k] - past(r)[k + 2], slack = seat ? drawer.pitch / 2 : 0.01
-    let next = items, all = spots, now = outline(spot)
-    for (const s of [k + 2, k]) {
-      const to = [...now] as Rect; to[s] = s === k ? now[k + 2] - past(now)[k + 2] - mm : now[k] + past(now)[k] + mm
-      const moved = core.stretch(drawer, all, { id: at.id, to, sides: [0, 1, 2, 3].map(n => n === s) as Sides, link, step: 0.001 })
-      next = reshape(core, drawer, next, moved); all = blocks(core, { ...p, items: next }); now = outline(all.find(b => b.id === at.id) ?? spot)
-      if (size(now) >= mm - slack) break
-    }
-    const no = next.map(i => made(core, i.design)).find(o => typeof o === 'string') as string | undefined
-    if (no) return setMessage(no)
-    if (next !== items) set({ ...p, items: next }, 'size' + k)
-    const off = Math.abs(size(now) - mm)
-    setMessage(off < 0.05 ? '' : size(now) < mm - slack ? `There is only room for ${show(now[k + 2] - now[k])} ${p.unit} here.` : `On the grid, bins end at a cell or at the wall, so this is the nearest. Choose “Any size” for exact sizes.`)
-  }
+  /** A typed size. `cells` counts from the first cell, and leaves out what reaches past the grid. */
+  const exact = (k: 0 | 1, mm: number, cells = false) => { if (!at) return; const r = resize(core, p, at.id, k, mm, { link, cells }); setMessage(r.why); if (r.p !== p) set(r.p, at.id + 'size' + k) }
 
   onDim.current = (which, mm) => {
     if (which < 3) {
       const key = (['width', 'depth', 'height'] as const)[which], [lo, hi] = which < 2 ? [50, 3000] : [10, 1000]
       if (mm < lo || mm > hi) return setMessage(`A drawer’s ${key} can be ${show(lo)} to ${show(hi)} ${p.unit}.`)
       setMessage(''); change({ ...drawer, [key]: mm })
-    } else if (which < 5) exact((which - 3) as 0 | 1, mm)
+    } else if (which < 5) { if (canSize) exact((which - 3) as 0 | 1, mm); else rackSize((which - 3) as 0 | 1, mm) }
     else if (at?.design.kind === 'bin') { const next = taller(core, at.design, mm), o = made(core, next); if (typeof o === 'string') setMessage(o); else redo(next) }
   }
-  const sizes = [drawer.width, drawer.depth, drawer.height].map(mm => ({ mm, edit: true })).concat(at && spot && !pen ? [...[0, 1].map(k => outline(spot)[k + 2] - outline(spot)[k]), spot.top].map(mm => ({ mm: +mm.toFixed(3), edit: at.design.kind === 'bin' })) : [])
+  const sizes = [drawer.width, drawer.depth, drawer.height].map(mm => ({ mm, edit: true })).concat(at && spot && !pen ? [...[0, 1].map(k => outline(spot)[k + 2] - outline(spot)[k]), spot.top].map((mm, k) => ({ mm: +mm.toFixed(3), edit: k < 2 || at.design.kind === 'bin' })) : [])
   useEffect(() => { setDims(sizes) }, [JSON.stringify(sizes)]) // eslint-disable-line
 
   useEffect(() => { if (view) { view.onDraw = paint; view.onStretch = stretch; view.onLift = lift } })
@@ -243,8 +249,8 @@ export function DrawerMode({ core, p, set, view, read, show, menu, setMenu, mess
   // Grips go around the selected bin, or the drawer when nothing is selected.
   useEffect(() => {
     const top = spot && at ? pose(at).z + spot.top : 0
-    if (pen || (at && !canSize)) view?.grips(null)
-    else if (spot && at) view?.grips(outline(spot), top, true); else view?.grips([0, 0, drawer.width, drawer.depth], drawer.height, true)
+    if (pen || (at && !spot)) view?.grips(null)
+    else if (spot && at) view?.grips(outline(spot), top, canSize); else view?.grips([0, 0, drawer.width, drawer.depth], drawer.height, true)
     view?.mark(spot && at && !pen ? outline(spot) : null, spot && at ? pose(at).z : 0, spot?.top)
     return () => { view?.grips(null); view?.mark(null) }
   }, [view, spot, canSize, plan, pen, drawer]) // eslint-disable-line
@@ -305,15 +311,22 @@ export function DrawerMode({ core, p, set, view, read, show, menu, setMenu, mess
   const cells = (l: number[]) => l.reduce((a, b) => a + b, 0), sheets = plates?.pieces.reduce((n, x) => n + x.at.length, 0) ?? 0
   const setPrinter = (printer: Project['printer'], t: string) => set({ ...p, printer }, t)
 
+  const bin = at?.design.kind === 'bin' ? at.design : null
+  const where = at && spot && <>
+    {drawers.length > 1 && <Pick label="Drawer" value={p.at} set={id => send(at, id)} options={drawers.map(s => [s.id, s.name])} hint="Moves it to another drawer" />}
+    <Length label="From left" mm={spot.x} {...L} max={3000} set={v => seat ? go(at.id, v - spot.x, 0) : move(at.id, v, spot.y)} />
+    <Length label="From front" mm={spot.y} {...L} max={3000} set={v => seat ? go(at.id, 0, v - spot.y) : move(at.id, spot.x, v)} />
+  </>
+
   return <>
     {planned.error && <p className="stop" role="alert"><Icon n="warn" />{planned.error}</p>}
     {!planned.error && !loaded && jobs.size > 0 && <p className="stop">Loading the geometry engine</p>}
 
     <div className="bar tools" role="toolbar" aria-label="Edit the drawer">
       <div className="seg"><button type="button" aria-pressed={!pen} title="Select, move and resize (V)" onClick={() => usePen(false)}>Move</button><button type="button" aria-pressed={pen} title="Draw bins on open space (B)" onClick={() => usePen(true)}>Draw bins</button></div>
-      {canSize && <><button type="button" className="btn" disabled={!grows} title="Grow into the open space around it" onClick={() => roomy && at && set({ ...p, items: reform([{ id: at.id, at: roomy }]) })}>Grow</button>
-        <button type="button" className="btn" disabled={!halves} title="Cut it into two bins" onClick={cut}>Split</button></>}
-      {at && <button type="button" className="btn" title="Remove (Delete)" onClick={() => remove(at.id)}>Remove</button>}
+      {at && <button type="button" className="btn p" title="Show only this one, with every setting (Enter, or double-click it)" onClick={() => edit(at.id)}>{bin ? 'Edit alone' : 'Edit'}</button>}
+      {at && spot && <button type="button" className="btn" disabled={canSize ? !grows : !roomy} title={canSize ? 'Grow into the open space around it' : 'As wide as the open space or your printer allows, and only as deep as the tools need'} onClick={() => { if (!roomy) return; if (canSize) set({ ...p, items: reform([{ id: at.id, at: roomy }]) }); else take(spread(core, p, at.id, roomy)) }}>{canSize ? 'Grow' : 'Fit width'}</button>}
+      {canSize && <><button type="button" className="btn" disabled={!halves} title="Cut it into two bins" onClick={cut}>Split</button></>}
       {pen && !at && <span>Drag across open space to draw a bin, or click to fill it</span>}
     </div>
 
@@ -342,7 +355,7 @@ export function DrawerMode({ core, p, set, view, read, show, menu, setMenu, mess
           <button type="button" className="btn" disabled={!cover.length} onClick={fillFree}>{cover.length ? `Fill open space with ${cover.length} bin${cover.length > 1 ? 's' : ''}` : 'No open space left'}</button>
           {items.length > 0 && <button type="button" className="btn" title="Stretch bins into gaps too narrow for a new bin" onClick={close}>Close small gaps</button>}
         </div>}
-        {items.length ? <ul className="list" aria-label="Organizers">{items.map(i => <li key={i.id}><button type="button" aria-pressed={i.id === sel} onClick={() => setSel(i.id === sel ? null : i.id)} onDoubleClick={() => edit(i.id)}>
+        {items.length ? <ul className="list" aria-label="Organizers">{items.map(i => <li key={i.id}><button type="button" aria-pressed={i.id === sel} onClick={e => { if (e.detail < 2) pick(i.id === sel ? null : i.id) }} onDoubleClick={() => edit(i.id)}>
           <Icon n={i.design.kind} s={16} /><span>{i.name || called(i.design, p.unit)}</span>{troubles.some(t => t.id === i.id) ? <Icon n="warn" s={15} /> : <small>{place(i)}</small>}</button></li>)}</ul>
           : <p className="sec mut">The drawer is empty. Set its inside size on the right. Then draw bins, or add organizers and drag them into place.</p>}
         {items.length > 1 && <div className="sec"><button type="button" className="link" onClick={() => { set({ ...p, items: [] }); setSel(null) }}>Remove all</button></div>}
@@ -350,26 +363,32 @@ export function DrawerMode({ core, p, set, view, read, show, menu, setMenu, mess
     </aside>
 
     <aside className="card right" aria-label="Settings">
-      <h2>{at ? 'Organizer' : here.name}</h2>
+      <h2>{at ? <>{bin ? 'Bin' : 'Organizer'}<button type="button" className="link" title="Select nothing (Esc)" onClick={() => pick(null)}>Drawer settings</button></> : here.name}</h2>
       <div className="scroll">
-        {at && spot && <div className="sec">
-          <label className="f"><span>Name</span><span className="in"><Entry text label="Name" value={at.name ?? ''} placeholder={called(at.design, p.unit)} parse={t => t.length <= 60} onDone={t => set({ ...p, items: items.map(i => i.id === at.id ? { ...i, name: t.trim() || undefined } : i) })} /></span></label>
-          {drawers.length > 1 && <Pick label="Drawer" value={p.at} set={id => send(at, id)} options={drawers.map(s => [s.id, s.name])} hint="Moves it to another drawer" />}
-          <Length label="From left" mm={spot.x} {...L} max={3000} set={v => seat ? go(at.id, v - spot.x, 0) : move(at.id, v, spot.y)} />
-          <Length label="From front" mm={spot.y} {...L} max={3000} set={v => seat ? go(at.id, 0, v - spot.y) : move(at.id, spot.x, v)} />
-          {canSize && seat ? ([0, 1] as const).map(k => <Count key={k} label={k ? 'Depth, cells' : 'Width, cells'} value={seat.cells[k]} set={n => exact(k, n * spot.pitch - spot.clearance, true)} min={spot.half ? 0.5 : 1} max={20} step={spot.half ? 0.5 : 1} />)
-            : canSize ? ([0, 1] as const).map(k => <Length key={k} label={k ? 'Depth' : 'Width'} mm={+(outline(spot)[k + 2] - outline(spot)[k]).toFixed(3)} {...L} set={v => exact(k, v)} min={15} max={1000} />) : null}
-          {seat && seat.over.some(v => v > 0.5) && <p className="mut sm">Reaches past the grid to the drawer wall.</p>}
-          {!canSize && <p className="f"><span>Size</span><span className="num end">{(at.turn % 2 ? [spot.d, spot.w] : [spot.w, spot.d]).map(show).join(' × ')}</span></p>}
-          <p className="f"><span>Height with tools</span><span className="num end">{show(spot.top)}</span></p>
-          <div className="adds"><button type="button" className="btn p" onClick={() => edit(at.id)}>Edit</button><button type="button" className="btn" title="Turn (R)" onClick={() => turn(at.id)}>Turn</button><button type="button" className="btn" title="Copy (Ctrl+D)" onClick={() => put(at.design, at.name, at.turn)}>Copy</button><button type="button" className="btn" title="Remove (Delete)" onClick={() => remove(at.id)}>Remove</button></div>
+        {at && <div className="sec">
+          <Name p={p} i={at} set={set} />
+          <div className="adds"><button type="button" className="btn p" title={`Show ${bin ? 'only this bin' : 'only this one'}, with every setting (Enter, or double-click it)`} onClick={() => edit(at.id)}>{bin ? 'Edit alone' : 'Edit'}</button><button type="button" className="btn" title="Turn (R)" disabled={!spot} onClick={() => turn(at.id)}>Turn</button><button type="button" className="btn" title="Copy (Ctrl+D)" disabled={!spot} onClick={() => put(at.design, at.name, at.turn)}>Copy</button><button type="button" className="btn" title="Remove (Delete)" onClick={() => remove(at.id)}>Remove</button></div>
+          {!bin && spot && <>{where}
+            {([0, 1] as const).map(k => <Length key={k} label={k ? 'Depth' : 'Width'} mm={+(outline(spot)[k + 2] - outline(spot)[k]).toFixed(3)} {...L} set={v => rackSize(k, v)} min={15} max={1000} hint="The rows rearrange to fit" />)}
+            <p className="f"><span>Height with tools</span><span className="num end">{show(spot.top)}</span></p></>}
         </div>}
+        {bin && <Folds value={folds}>
+          {spot && <Section title="Size" sum={[...[0, 1].map(k => outline(spot)[k + 2] - outline(spot)[k]), spot.top].map(show).join(' × ')}>
+            {seat ? ([0, 1] as const).map(k => <Count key={k} label={k ? 'Depth, cells' : 'Width, cells'} value={seat.cells[k]} set={n => exact(k, n * spot.pitch - spot.clearance, true)} min={spot.half ? 0.5 : 1} max={20} step={spot.half ? 0.5 : 1} />)
+              : ([0, 1] as const).map(k => <Length key={k} label={k ? 'Depth' : 'Width'} mm={+(outline(spot)[k + 2] - outline(spot)[k]).toFixed(3)} {...L} set={v => exact(k, v)} min={15} max={1000} />)}
+            {seat && seat.over.some(v => v > 0.5) && <p className="mut sm">Reaches past the grid to the drawer wall.</p>}
+            <BinHeight value={bin} set={tune} {...L} />
+          </Section>}
+          {spot && <Section title="Place" sum={`${show(spot.x)}, ${show(spot.y)}`}>{where}</Section>}
+          {at!.turn > 0 && <p className="sec mut sm">This bin is turned {at!.turn * 90}°. Front, back, left and right below are its own sides, before turning.</p>}
+          <BinInside value={bin} set={tune} {...L} />
+          <BinOutside sized value={bin} set={tune} {...L} />
+        </Folds>}
         {!at && <div className="sec">
           <label className="f"><span>Name</span><span className="in"><Entry text label="Drawer name" value={here.name} parse={t => t.trim() && t.length <= 60} onDone={t => set({ ...p, drawers: drawers.map(s => s.id === p.at ? { ...s, name: t.trim() } : s) })} /></span></label>
           <div className="adds"><button type="button" className="btn" title="Start another drawer with a copy of everything in this one" onClick={() => set(newShelf(p, true))}>Copy drawer</button><button type="button" className="btn" disabled={drawers.length < 2} title={drawers.length < 2 ? 'A project keeps at least one drawer' : 'Undo brings it back'} onClick={() => set(dropShelf(p))}>Delete drawer</button></div>
         </div>}
-        {at && !spot && <div className="sec"><button type="button" className="btn p" onClick={() => edit(at.id)}>Edit</button><button type="button" className="btn" onClick={() => remove(at.id)}>Remove</button></div>}
-        <Section title="Inside the drawer" open={!at} sum={`${show(drawer.width)} × ${show(drawer.depth)}`}>
+        {!at && <><Section title="Inside the drawer" open sum={`${show(drawer.width)} × ${show(drawer.depth)}`}>
           <Length label="Width" mm={drawer.width} {...L} set={s('width')} min={50} max={3000} />
           <Length label="Depth" mm={drawer.depth} {...L} set={s('depth')} min={50} max={3000} />
           <Length label="Height" mm={drawer.height} {...L} set={s('height')} min={10} max={1000} />
@@ -378,7 +397,7 @@ export function DrawerMode({ core, p, set, view, read, show, menu, setMenu, mess
           <Length label="Space above tools" mm={drawer.above} {...L} set={s('above')} max={200} />
           <Length label="Corner radius" mm={drawer.corner} {...L} set={s('corner')} max={100} />
         </Section>
-        <Section title="Baseplate" open={!at} sum={plan?.plate ? `${cells(plan.cols)} × ${cells(plan.rows)}` : 'None'}>
+        <Section title="Baseplate" open sum={plan?.plate ? `${cells(plan.cols)} × ${cells(plan.rows)}` : 'None'}>
           <Check label="Gridfinity baseplate" on={drawer.grid} set={s('grid')} />
           {drawer.grid && <>
             <Pick label="Style" value={drawer.style} set={s('style')} options={[['open', 'Light, open'], ['floor', 'Closed floor'], ['magnets', 'Magnets']]} />
@@ -394,11 +413,11 @@ export function DrawerMode({ core, p, set, view, read, show, menu, setMenu, mess
             <Pick label="Front to back" value={drawer.align_y} set={s('align_y')} options={[['front', 'Front'], ['center', 'Center'], ['back', 'Back']]} />
             <Length label="Grid size" mm={drawer.pitch} {...L} set={s('pitch')} min={30} max={100} hint="Standard Gridfinity is 42 mm" />
           </>}
-        </Section>
+        </Section></>}
       </div>
       <section className="checks" aria-label="Checks" aria-live="polite">
         {message && <Line n="warn" t={message} />}
-        {told.slice(0, 12).map(t => <Line key={t.id + t.t} n="warn" t={t.t} onClick={() => setSel(t.id)} />)}
+        {told.slice(0, 12).map(t => <Line key={t.id + t.t} n="warn" t={t.t} onClick={() => pick(t.id)} />)}
         {told.length > 12 && <Line n="warn" t={`And ${told.length - 12} more`} />}
         {lame.size > 0 && <button type="button" className="btn" onClick={() => set(footed(core, p, lame))}>Give {lame.size === 1 ? 'it' : 'them'} feet for this grid</button>}
         {items.length > 0 && !troubles.length && plan && <Line n="ok" t="Everything fits with nothing overlapping" />}
