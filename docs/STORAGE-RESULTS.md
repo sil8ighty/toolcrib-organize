@@ -49,6 +49,10 @@ Shapes, textures, text and fonts (`web/scripts/shapes.ts`, `web/scripts/glyphs.t
 
 The same runs found an older fault, now fixed: a case with large corners could get two latches that ran into each other.
 
+Random designs found another, also fixed: the exact engine could get a bin with lowered dividers and a plain rim wrong,
+so its export was refused. The opening above the dividers now has the same corners as the compartments, and the
+compartments are cut out first. `web/scripts/lowered.ts` checks bins like that: 556 built, 0 faults.
+
 ## Limits
 
 - Hexagons, half hexagons, triangles and rectangles fit together with no gaps beyond the half millimeter.

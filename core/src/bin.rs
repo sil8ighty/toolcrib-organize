@@ -911,11 +911,12 @@ impl Bin {
 
         // Dividers can stop short of the rim.
         if drop > 0.0 {
-            let r = (R_OUT - t).max(0.3);
-            cavities.push(slab(0.0, 0.0, iw, id, r, h - drop, rim + 2.0 + drop));
+            // The same corners as the compartments below. Any other radius leaves a
+            // ledge, and a nearly equal one a sliver that CAD engines get wrong.
+            cavities.push(slab(0.0, 0.0, iw, id, rc, h - drop, rim + 2.0 + drop));
             let rim = edge.most((t * 0.4).min(0.9).min(drop - 0.2));
             if !lip && rim != Edge::Sharp {
-                cavities.push(flare(0.0, 0.0, iw, id, r, h, rim));
+                cavities.push(flare(0.0, 0.0, iw, id, rc, h, rim));
             }
             if scoop {
                 notes.push(info("Lowered dividers also trim scoops above that height."));
@@ -976,6 +977,11 @@ impl Bin {
                 b: Box::new(env),
             });
             tools.push(lip_cut(w, d, h));
+        } else if drop > 0.0 {
+            // The opening shares walls with the compartments. Cutting them out
+            // before the feet, cutouts and front keeps CAD engines from mixing
+            // those shared faces up with the rest.
+            solids = vec![cut(fuse(solids), cavities)];
         } else {
             tools.extend(cavities);
         }
