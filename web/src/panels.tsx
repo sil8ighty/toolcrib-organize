@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import type { Base, Bin, EdgeStyle, Label, P4, Rack, Rim, Texture } from './engine/types.ts'
+import type { Base, Bin, EdgeStyle, Hang, Label, P4, Rack, Rim, Texture } from './engine/types.ts'
 import { Check, Color, Count, Entry, Length, Pick, Section, type Read } from './fields.tsx'
 import { FontPick, TexturePick } from './looks.tsx'
-import { count, cutters, fmt, joined, rebase, splits, type RackKind, type Unit } from './state.ts'
+import { count, cutters, fmt, hangs, joined, rebase, splits, type RackKind, type Unit } from './state.ts'
 
 interface P<T> { value: T; set: (v: T, tag?: string) => void; unit: Unit; read: Read }
 
@@ -21,6 +21,24 @@ function BaseFields({ value: b, set, unit, read, bin }: P<Base> & { bin?: boolea
       <Length {...L} label="Gap between bins" mm={b.clearance} set={s('clearance')} min={0} max={2} />
     </>}
   </>
+}
+
+const walls: [Hang['hang'], string, string][] = [
+  ['none', 'Nothing', 'M4 26h40M12 26V10h24v16'], ['screws', 'Screws', 'M6 3v24M10 7h4v20h22V13H14M6 10h8'],
+  ['cleat', 'French cleat', 'M6 3v24M6 18h8V6L6 14M14 12h5v15h18V14H19M19 12V8l-5 5'], ['peg', 'Pegboard', 'M6 6V3h4v3M6 11h4v7H6zM6 23h4v4M15 8H9q-6 0-6-5M15 21H4M15 6v21h20V13H15'],
+]
+
+/** What a holder hangs on. All the choices are always in view. */
+export function WallFields<T extends Hang>({ value: h, set, unit, read, only, pick }: P<T> & { only?: boolean; pick?: (v: Hang['hang']) => T }) {
+  const s = <K extends 'cleat_t' | 'board_t' | 'peg_d'>(k: K) => (v: number) => set({ ...h, [k]: v }, k), L = { unit, read }, list = only ? walls.slice(1) : walls, now = only && h.hang === 'none' ? 'screws' : h.hang
+  return <Section title="Hangs on" open sum={walls.find(w => w[0] === now)![1]}>
+    <div className={'tiles walls' + (only ? ' three' : '')} role="group" aria-label="Hangs on">{list.map(([v, n, d]) => <button type="button" key={v} aria-pressed={now === v} onClick={() => { if (now !== v) set(pick ? pick(v) : { ...h, hang: v }) }}><svg viewBox="0 0 48 30" className="line"><path d={d} /></svg><span>{n}</span></button>)}</div>
+    {now === 'cleat' && <><Length {...L} label="Cleat board thickness" mm={h.cleat_t} set={s('cleat_t')} min={9} max={40} />
+      <p className="mut sm">The board on the wall has its top edge cut at 45°, with the point facing out. Hooks slide into the back.</p></>}
+    {now === 'peg' && <><Length {...L} label="Hole width" mm={h.peg_d} set={s('peg_d')} min={4.7} max={10} hint="Often 6.35 mm or 7.1 mm (1/4 or 9/32 in)" /><Length {...L} label="Board thickness" mm={h.board_t} set={s('board_t')} min={2} max={8} />
+      <p className="mut sm">Holes must be 25.4 mm (1 in) apart. Hooks slide into the back.</p></>}
+    {now === 'screws' && <p className="mut sm">The back rises above the holder, with countersunk holes a driver can reach.</p>}
+  </Section>
 }
 
 const styles: [Label, string][] = [['raised', 'Raised'], ['top', 'Raised, 2-color'], ['inlay', 'Flush, 2-color'], ['engraved', 'Engraved']]
@@ -156,12 +174,13 @@ export function BinOutside({ value: b, set, unit, read, whole, sized }: P<Bin> &
   const s = <K extends keyof Bin>(k: K) => (v: Bin[K]) => set({ ...b, [k]: v }, k), L = { unit, read }, g = b.base.kind === 'grid', texture: Texture = b.grip && b.texture.kind === 'none' ? { kind: 'ribs', size: 5, depth: 0.5 } : b.texture
   const side = ['Front', 'Back', 'Left', 'Right'], least = whole && !b.base.half ? 1 : 0.5
   return <>
+    {!sized && !whole && <WallFields value={b} set={set} {...L} pick={hang => ({ ...rebase(b, { ...b.base, kind: hang === 'none' ? 'grid' : 'flat' }), hang })} />}
     {!sized && <Section title="Size" open>
       {g ? <><Count label="Width, cells" value={b.nx} set={s('nx')} min={least} max={20} step={least} /><Count label="Depth, cells" value={b.ny} set={s('ny')} min={least} max={20} step={least} /></>
         : <><Length {...L} label="Width" mm={b.width} set={s('width')} min={15} /><Length {...L} label="Depth" mm={b.depth} set={s('depth')} min={15} /></>}
       <BinHeight value={b} set={set} {...L} />
     </Section>}
-    <Section title="Base" sum={(g ? 'Gridfinity feet' : 'Flat') + (b.base.magnets ? ', magnets' : '')}><BaseFields bin value={b.base} set={(v, t) => set(rebase(b, v), t)} unit={unit} read={read} /></Section>
+    {(sized || whole || b.hang === 'none') && <Section title="Base" sum={(g ? 'Gridfinity feet' : 'Flat') + (b.base.magnets ? ', magnets' : '')}><BaseFields bin value={b.base} set={(v, t) => set(rebase(b, v), t)} unit={unit} read={read} /></Section>}
     <Section title="Walls" sum={`${fmt(b.wall, unit)} ${unit}`}>
       <Length {...L} label="Wall thickness" mm={b.wall} set={s('wall')} min={0.4} max={2.6} />
       <Length {...L} label="Floor thickness" mm={b.floor} set={s('floor')} min={0.4} max={20} />
@@ -208,14 +227,19 @@ export function BinOutside({ value: b, set, unit, read, whole, sized }: P<Bin> &
 const Seg = <V extends string>(p: { label: string; value: V; set: (v: V) => void; options: [V, string][] }) =>
   <div className="seg" role="group" aria-label={p.label}>{p.options.map(([v, n]) => <button type="button" key={v} aria-pressed={p.value === v} onClick={() => { if (p.value !== v) p.set(v) }}>{n}</button>)}</div>
 
-export function RackOutside({ kind, value: r, set, unit, read, printer }: P<Rack> & { kind: RackKind; printer: [number, number, number] }) {
+export function RackOutside({ kind, value: r, set, unit, read, printer, placed, onRail }: P<Rack> & { kind: RackKind; printer: [number, number, number]; placed?: boolean; onRail?: () => void }) {
   const s = <K extends keyof Rack>(k: K) => (v: Rack[K]) => set({ ...r, [k]: v }, k), L = { unit, read }
-  const cutter = kind === 'cutter', stand = r.hold === 'stand', tray = cutter && !stand, blocks = (kind === 'wrench' || kind === 'hand') && r.hold === 'blocks', down = kind === 'socket' && r.hold === 'down', hand = kind === 'hand', slant = kind === 'slant', holes = !hand && !slant && kind !== 'wrench' && !tray && !down
+  const cutter = kind === 'cutter', stand = r.hold === 'stand', tray = cutter && !stand, blocks = (kind === 'wrench' || kind === 'hand') && r.hold === 'blocks', down = kind === 'socket' && r.hold === 'down', hand = kind === 'hand', slant = kind === 'slant', rail = kind === 'rail', steps = kind === 'steps', hung = rail || hangs(kind) && r.hang !== 'none', holes = !hand && !slant && !rail && !steps && kind !== 'wrench' && !tray && !down
   // Published sizes belong to combination wrenches, so other kinds start from estimates.
   const ends = (v: Rack['ends']) => set({ ...r, ends: v, sizes: r.sizes.map(s => ({ ...s, pins: Object.fromEntries(Object.entries(s.pins).filter(([, p]) => !p.published)) })) })
   const title = <label className="f"><span>Title</span><span className="in"><Entry text label="Title" value={r.title} placeholder="None" parse={t => t.length <= 40} onDone={t => s('title')(t.trim())} /></span></label>
   const step = r.base.half ? r.base.pitch / 2 : r.base.pitch
   return <>
+    {!placed && hangs(kind) && <WallFields value={r} set={set} {...L} only={rail} pick={hang => ({ ...r, hang, base: { ...r.base, kind: (hang === 'none' && !steps ? 'grid' : 'flat') as Base['kind'] } })} />}
+    {!placed && onRail && !hangs(kind) && <Section title="On a wall" open>
+      <button type="button" className="btn" onClick={onRail}>Hang these on a tool rail</button>
+      <p className="mut sm">These are too long to hold flat against a wall, so they hang from a shelf. This replaces the list on the Tool rail tab.</p>
+    </Section>}
     {kind === 'wrench' && <Section title="Style" open>
       <Seg label="Style" value={blocks ? 'blocks' : 'lay'} set={s('hold')} options={[['lay', 'One rack'], ['blocks', 'Linked blocks']]} />
       {blocks && <><span className="mut">Wrenches in each block</span>
@@ -243,7 +267,7 @@ export function RackOutside({ kind, value: r, set, unit, read, printer }: P<Rack
     </Section>}
     {splits(kind, r) && <Section title="Print in pieces" open={r.split} sum={r.split ? 'Split' : 'One piece'}>
       <Seg label="Print in pieces" value={r.split ? 'split' : 'one'} set={v => set({ ...r, split: v === 'split', bed: [printer[0], printer[1]] })} options={[['one', 'One piece'], ['split', 'Fit my printer']]} />
-      <p className="mut sm">A holder longer than your printer is cut between the tools, never through one. {r.base.kind === 'grid' ? 'The baseplate holds the pieces in line.' : 'Small printed links join the pieces underneath.'} Set your printer’s size under Export.</p>
+      <p className="mut sm">A holder longer than your printer is cut between the tools, never through one. {r.base.kind === 'grid' && !hung ? 'The baseplate holds the pieces in line.' : 'Small printed links join the pieces underneath.'} Set your printer’s size under Export.</p>
     </Section>}
     <Section title="Holder size" open sum={r.width || r.depth ? 'Set' : 'Auto'}>
       <Length {...L} label="Width" mm={r.width} set={s('width')} min={20} max={1000} auto="Auto" hint="The tools take as few rows as fit in it, and spread out to fill it. Leave empty to suit the tools" />
@@ -265,7 +289,8 @@ export function RackOutside({ kind, value: r, set, unit, read, printer }: P<Rack
       <Pick label="Kind" value={r.ends} set={ends} options={[['combo', 'Combination'], ['open', 'Open ends'], ['box', 'Box ends']]} hint="Changing this clears the maker’s sizes, because they belong to combination wrenches" />
     </Section>}
     {!slant && <Section title="Fit" open>
-      <Length {...L} label={hand ? 'Clearance' : kind === 'wrench' ? 'Slot clearance' : tray ? 'Lane clearance' : cutter ? 'Hole clearance' : 'Pocket clearance'} mm={r.fit} set={s('fit')} min={0} max={5} hint="Added to the tool size" />
+      <Length {...L} label={hand || rail || steps ? 'Clearance' : kind === 'wrench' ? 'Slot clearance' : tray ? 'Lane clearance' : cutter ? 'Hole clearance' : 'Pocket clearance'} mm={r.fit} set={s('fit')} min={0} max={5} hint="Added to the tool size" />
+      {rail && <Length {...L} label="Shelf thickness" mm={r.seat} set={s('seat')} min={8} max={40} hint="The labels go on its front edge, so it gets thicker to fit them" />}
       {kind === 'socket' && !down && <><Length {...L} label="Pocket depth" mm={r.seat} set={s('seat')} min={3} max={80} />
         <Pick label="Hex end" value={r.hex} set={s('hex')} options={[['up', 'Up'], ['down', 'Down']]} /></>}
       {down && <><Count label="Sits in its groove, %" value={Math.round(r.sunk * 100)} set={v => s('sunk')(v / 100)} min={25} max={90} step={5} />
@@ -284,10 +309,11 @@ export function RackOutside({ kind, value: r, set, unit, read, printer }: P<Rack
       {cutter && r.by_group
         ? r.width > 0 ? <p className="f"><span>Most in a row</span><span className="end mut">Set by the width</span></p> : <label className="f" title="A bigger group goes on to another row"><span>Most in a row</span><span className="in"><Entry label="Most in a row" value={r.wrap ? String(r.wrap) : ''} placeholder="No limit" parse={t => !t.trim() || (/^\d+$/.test(t.trim()) && +t >= 1 && +t <= 200)} onDone={t => s('wrap')(+t.trim())} /></span></label>
         : r.width > 0 ? <p className="f"><span>Rows</span><span className="end mut">Set by the width</span></p>
-        : <Count label={cutter ? 'How many' : 'Rows'} value={r.lines} set={s('lines')} min={1} max={12} />}
-      {!slant && <Length {...L} label={hand ? 'Wall between' : tray ? 'Divider width' : cutter ? 'Space between holes' : 'Finger gap'} mm={r.gap} set={s('gap')} min={0.8} max={40} />}
+        : !rail && <Count label={cutter ? 'How many' : 'Rows'} value={r.lines} set={s('lines')} min={1} max={12} />}
+      {!slant && <Length {...L} label={hand ? 'Wall between' : rail || steps ? 'Space between' : tray ? 'Divider width' : cutter ? 'Space between holes' : 'Finger gap'} mm={r.gap} set={s('gap')} min={0.8} max={40} />}
+      {steps && <Length {...L} label="Step up each row" mm={r.step} set={s('step')} max={80} hint="0 makes one flat top" />}
       {(kind === 'socket' || kind === 'collet' || cutter) && !tray && !down && (r.lines > 1 || r.width > 0 || cutter && r.by_group) && <Length {...L} label="Step up each row" mm={r.step} set={s('step')} max={60} />}
-      <Pick label="Order" value={r.small_first ? 'up' : 'down'} set={v => s('small_first')(v === 'up')} options={hand || slant ? [['up', 'As listed'], ['down', 'Other way round']] : [['up', 'Small to large'], ['down', 'Large to small']]} />
+      <Pick label="Order" value={r.small_first ? 'up' : 'down'} set={v => s('small_first')(v === 'up')} options={steps ? [['up', 'Short in front'], ['down', 'As listed']] : hand || slant || rail ? [['up', 'As listed'], ['down', 'Other way round']] : [['up', 'Small to large'], ['down', 'Large to small']]} />
     </Section>
     {kind === 'wrench' && !blocks && <Section title="Lean back" open sum={{ none: 'Upright', all: 'All', long: 'Large ones' }[r.lean]}>
       <Pick label="Lean wrenches" value={r.lean} set={s('lean')} options={[['none', 'None'], ['long', 'Large ones'], ['all', 'All']]} />
@@ -303,12 +329,12 @@ export function RackOutside({ kind, value: r, set, unit, read, printer }: P<Rack
       <Pick label="Style" value={r.label_style} set={s('label_style')} options={[...styles, ['none', 'None']]} />
       {r.label_style !== 'none' && <Length {...L} label="Text height" mm={r.label_size} set={s('label_size')} min={2} max={20} />}
       {r.label_style !== 'none' && <FontPick value={r.font} set={s('font')} />}
-      {(!cutter && holes || down || hand && !blocks) && title}
+      {(!cutter && holes || down || steps || hand && !blocks) && title}
       {(kind === 'wrench' || blocks) && r.label_style !== 'none' && <Check label={blocks ? 'At both ends' : 'On both rails'} on={r.label_back} set={s('label_back')} hint="Prints the sizes at the back too" />}
       {cutter && r.label_style !== 'none' && <Check label="Show the length" on={r.label_len} set={s('label_len')} hint="Adds the length you entered to each size, such as 1/2 x 3" />}
       {(cutter || holes && count(r) > r.sizes.length) && r.label_style !== 'none' && <Pick label="Label" value={r.label_each ? 'each' : 'once'} set={v => s('label_each')(v === 'each')} options={[['once', cutter ? 'Once per group' : 'Once per size'], ['each', cutter ? 'Every cutter' : 'Every tool']]} />}
-      {(kind === 'wrench' || cutter || down || hand || slant) && r.label_style !== 'none' && <Pick label="Numbers read" value={r.label_turn} set={s('label_turn')} options={[['auto', 'Auto'], ['across', 'Across'], ['along', cutter ? 'Along the cutter' : down ? 'Along the socket' : hand ? 'Along the tool' : slant ? 'Along the slot' : 'Along the wrench']]} />}
+      {(kind === 'wrench' || cutter || down || hand || slant || steps) && r.label_style !== 'none' && <Pick label="Numbers read" value={r.label_turn} set={s('label_turn')} options={[['auto', 'Auto'], ['across', 'Across'], ['along', cutter ? 'Along the cutter' : down ? 'Along the socket' : hand ? 'Along the tool' : slant ? 'Along the slot' : steps ? 'Front to back' : 'Along the wrench']]} />}
     </Section>
-    <Section title="Base" sum={r.base.kind === 'grid' ? 'Gridfinity feet' : 'Flat'}><BaseFields value={r.base} set={(v, t) => set({ ...r, base: v }, t)} unit={unit} read={read} /></Section>
+    {!hung && <Section title="Base" sum={r.base.kind === 'grid' ? 'Gridfinity feet' : 'Flat'}><BaseFields value={r.base} set={(v, t) => set({ ...r, base: v }, t)} unit={unit} read={read} /></Section>}
   </>
 }

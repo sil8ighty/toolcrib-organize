@@ -14,7 +14,7 @@ const meshes = new Map<string, { shown: Shown[]; clash: number }>()
 const folds = new Map([['Size', true], ['Compartments', true]])
 /** Smallest side a drawn bin may have. */
 const LEAST = 19.9
-const kindName: Record<DesignKind, string> = { bin: 'Bin', socket: 'Sockets', wrench: 'Wrenches', collet: 'Collets', cutter: 'Cutters', hand: 'Hand tools', slant: 'Slanted rack' }
+const kindName: Record<DesignKind, string> = { bin: 'Bin', socket: 'Sockets', wrench: 'Wrenches', collet: 'Collets', cutter: 'Cutters', hand: 'Hand tools', slant: 'Slanted rack', rail: 'Tool rail', steps: 'Stepped stand' }
 
 export function DrawerMode({ core, p, set, view, read, show, menu, setMenu, message, setMessage, setDims, onDim, land }: Mode) {
   const { drawer, items } = p, L = { unit: p.unit, read }, bed: [number, number] = [p.printer[0], p.printer[1]]
@@ -340,7 +340,7 @@ export function DrawerMode({ core, p, set, view, read, show, menu, setMenu, mess
         </div>
         <div className="sec">
           <span className="mut">Add to {here.name} what is on a tab now</span>
-          <div className="puts">{(Object.keys(kindName) as DesignKind[]).map(k => { const d = design(p, k); return <button type="button" key={k} title={`Add ${called(d, p.unit)}`} onClick={() => put(d)}><Icon n={k} s={16} /><b>{kindName[k]}</b><span>{called(d, p.unit)}</span><Icon n="plus" s={14} /></button> })}</div>
+          <div className="puts">{(Object.keys(kindName) as DesignKind[]).filter(k => k !== 'rail').map(k => { const d = design(p, k); return <button type="button" key={k} title={`Add ${called(d, p.unit)}`} onClick={() => put(d)}><Icon n={k} s={16} /><b>{kindName[k]}</b><span>{called(d, p.unit)}</span><Icon n="plus" s={14} /></button> })}</div>
         </div>
         {plan?.plate && <div className="sec">
           <Count label="Fill bins, cells wide" value={want[0]} set={v => setWant([v, want[1]])} min={1} max={6} />

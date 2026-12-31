@@ -162,6 +162,24 @@ pub struct Text {
 
 thread_local! {
     static WIDTHS: std::cell::RefCell<std::collections::HashMap<(String, String, u64), f64>> = Default::default();
+    static TALLS: std::cell::RefCell<std::collections::HashMap<(String, String, u64), f64>> = Default::default();
+}
+
+/// Height a line of text takes up about the middle of its capitals. Slashes,
+/// brackets and letters such as g reach past them.
+pub fn tall(font: &str, s: &str, cap: f64) -> f64 {
+    let key = (font.to_string(), s.to_string(), cap.to_bits());
+    if let Some(t) = TALLS.with_borrow(|m| m.get(&key).copied()) {
+        return t;
+    }
+    let t = layout(font, s, cap).map_or(cap, |t| t.tall);
+    TALLS.with_borrow_mut(|m| {
+        if m.len() > 2000 {
+            m.clear();
+        }
+        m.insert(key, t);
+    });
+    t
 }
 
 /// How wide a text is, or 0 when nothing of it prints. Remembered, because

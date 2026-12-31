@@ -1,17 +1,19 @@
-import type { Base, Bin, Block, Boxed, Cutter, Design, Drawer, Foam, Four, Moved, Output, P4, Rack, Rect, ResolvedRow, Row, ToolSet } from './engine/types.ts'
+import type { Base, Bin, Block, Boxed, Cutter, Design, Drawer, Foam, Four, Moved, Output, P4, Rack, Rect, ResolvedRow, Row, Stood, ToolSet } from './engine/types.ts'
 import type { Core } from './engine/core.ts'
 
 export type DesignKind = Design['kind']
 export type Kind = DesignKind | 'drawer' | 'foam' | 'box'
-export type RackKind = 'socket' | 'wrench' | 'collet' | 'cutter' | 'hand' | 'slant'
+export type RackKind = 'socket' | 'wrench' | 'collet' | 'cutter' | 'hand' | 'slant' | 'rail' | 'steps'
 /** Kinds whose tools go by name, not by size. */
-export const byName = (k: RackKind) => k === 'hand' || k === 'slant'
+export const byName = (k: RackKind) => k === 'hand' || k === 'slant' || k === 'rail' || k === 'steps'
+/** Kinds that can hang on a wall. The others hold tools that stick out too far. */
+export const hangs = (k: RackKind) => k !== 'hand' && k !== 'wrench'
 export type Unit = 'mm' | 'in'
 /** An organizer in the drawer. It keeps its own copy of its design. */
 export interface Placed { id: string; name?: string; design: Design; x: number; y: number; turn: number }
 export interface Shelf { id: string; name: string; drawer: Drawer; items: Placed[] }
 export interface Project {
-  kind: Kind; bin: Bin; socket: Rack; wrench: Rack; collet: Rack; cutter: Rack; hand: Rack; slant: Rack; unit: Unit; printer: [number, number, number]
+  kind: Kind; bin: Bin; socket: Rack; wrench: Rack; collet: Rack; cutter: Rack; hand: Rack; slant: Rack; rail: Rack; steps: Rack; unit: Unit; printer: [number, number, number]
   /** The open drawer. `drawers` lists them all, but its copy of the open one is out of date: use `shelves`. */
   drawer: Drawer; items: Placed[]; drawers: Shelf[]; at: string
   /** The foam insert, with its traced tools. */
@@ -47,11 +49,11 @@ export function called(d: Design, unit: Unit): string {
   }
   if (d.kind !== 'wrench' && d.title.trim()) return d.title.trim()
   if (byName(d.kind)) {
-    const l = d.sizes.map(s => s.label || s.size), what = d.kind === 'hand' ? 'Hand tools' : 'Slanted rack'
+    const l = d.sizes.map(s => s.label || s.size), what = { hand: 'Hand tools', slant: 'Slanted rack', rail: 'Tool rail', steps: 'Stepped stand' }[d.kind as 'hand']
     return l.length ? `${what}: ${l.slice(0, 2).join(', ')}${l.length > 2 ? ` and ${l.length - 2} more` : ''}` : what
   }
   const s = d.sizes, tail = seriesNamed(d) || s.length && gauge(s.at(-1)!.size) ? '' : d.system === 'mm' ? ' mm' : ' in'
-  return `${d.kind === 'collet' && d.series ? d.series + ' collets' : { socket: 'Sockets', wrench: 'Wrenches', collet: 'Collets', cutter: cutters[d.cutter], hand: '', slant: '' }[d.kind]} ${s[0]?.size ?? ''}${s.length > 1 ? ` to ${s.at(-1)!.size}` : ''}${tail}`
+  return `${d.kind === 'collet' && d.series ? d.series + ' collets' : { socket: 'Sockets', wrench: 'Wrenches', collet: 'Collets', cutter: cutters[d.cutter], hand: '', slant: '', rail: '', steps: '' }[d.kind]} ${s[0]?.size ?? ''}${s.length > 1 ? ` to ${s.at(-1)!.size}` : ''}${tail}`
 }
 
 const outputs = new Map<string, Output | string>()
@@ -135,22 +137,27 @@ export const outline = (b: Block): Rect => { const [w, d] = b.turn % 2 ? [b.d, b
  *  On a baseplate that is whole cells, plus whatever reaches past them to a wall. */
 export function sized(core: Core, drawer: Drawer, i: Placed, at: Rect): Placed {
   const d = i.design, base = d.base, moved = { ...i, x: at[0], y: at[1] }
-  const f = base.kind === 'grid' && Math.abs(base.pitch - drawer.pitch) < 0.01 ? core.fit(drawer, at, base.half, base.clearance) : null
+  const on = base.kind === 'grid' && Math.abs(base.pitch - drawer.pitch) < 0.01, whole = on ? core.fit(drawer, at, base.half, base.clearance) : null
+  // Half a cell inside the plate needs half-size feet.
+  const small = on && !whole && !base.half && d.kind === 'bin' ? core.fit(drawer, at, true, base.clearance) : null, f = whole ?? small
   if (f) {
-    const own = { ...base, over: [0, 1, 2, 3].map(k => tidy(f.over[(k + i.turn) % 4])) as Rect }, [nx, ny] = i.turn % 2 ? [f.cells[1], f.cells[0]] : f.cells
+    const own = { ...base, half: base.half || !!small, over: [0, 1, 2, 3].map(k => tidy(f.over[(k + i.turn) % 4])) as Rect }, [nx, ny] = i.turn % 2 ? [f.cells[1], f.cells[0]] : f.cells
     return { ...moved, design: d.kind === 'bin' ? { ...d, nx, ny, base: own } : { ...d, base: own } }
   }
   if (d.kind !== 'bin') return moved
   const [a, b] = [at[2] - at[0], at[3] - at[1]], [w, h] = i.turn % 2 ? [b, a] : [a, b], nx = cells(w, base), ny = cells(h, base)
-  const whole = (n: number, mm: number) => Math.abs(n * base.pitch - base.clearance - mm) < 0.02
-  return { ...moved, design: base.kind === 'grid' && whole(nx, w) && whole(ny, h) ? { ...d, nx, ny, base: { ...base, over: none } } : { ...flat(d), width: tidy(w), depth: tidy(h) } }
+  const even = (n: number, mm: number) => Math.abs(n * base.pitch - base.clearance - mm) < 0.02
+  return { ...moved, design: base.kind === 'grid' && even(nx, w) && even(ny, h) ? { ...d, nx, ny, base: { ...base, over: none } } : { ...flat(d), width: tidy(w), depth: tidy(h) } }
 }
 export const reshape = (core: Core, drawer: Drawer, items: Placed[], moved: Moved[]) => items.map(i => { const m = moved.find(m => m.id === i.id); return m ? sized(core, drawer, i, m.at) : i })
 
 /** A bin with another outside height. It stays in 7 mm steps when it was and still can. */
-export function taller(core: Core, d: { kind: 'bin' } & Bin, mm: number): { kind: 'bin' } & Bin {
+export function taller(core: Core, d: { kind: 'bin' } & Bin, mm: number, tries = 3): { kind: 'bin' } & Bin {
   const o = made(core, d); if (typeof o === 'string') return d
-  const now = d.custom_height ? d.height : d.units * 7, h = tidy(now + mm - o.size[2]), units = Math.round(h / 7)
+  // A back can be taller than its bin, so closing in on a height takes a few tries.
+  if (d.hang !== 'none' && tries > 0) d = taller(core, d, mm, tries - 1)
+  const was = tries > 0 && d.hang !== 'none' ? made(core, d) : o; if (typeof was === 'string') return d
+  const now = d.custom_height ? d.height : d.units * 7, h = tidy(Math.max(5, now + mm - was.size[2])), units = Math.round(h / 7)
   return !d.custom_height && Math.abs(units * 7 - h) < 0.01 ? { ...d, units } : { ...d, custom_height: true, height: h }
 }
 
@@ -411,7 +418,8 @@ export function dropShelf(p: Project): Project {
 
 /** Puts a copy of a design in the first open place, or says there is none. */
 export function add(core: Core, p: Project, d: Design, name?: string, turn = 0): { p: Project; id: string } | null {
-  const fit = p.drawer.grid && core.plan(p.drawer, []).plate ? feet(d, p.drawer) : flat(d)
+  // Nothing in a drawer hangs on a wall.
+  const own = { ...d, hang: 'none' } as Design, fit = p.drawer.grid && core.plan(p.drawer, []).plate ? feet(own, p.drawer) : flat(own)
   const item: Placed = { id: newId(), design: fit, x: 0, y: 0, turn, ...(name ? { name } : {}) }
   const b = block(core, item, p.unit), s = b && core.spot(p.drawer, blocks(core, p), b)
   return s ? { p: { ...p, items: [...p.items, { ...item, x: s.x, y: s.y, turn: s.turn }] }, id: item.id } : null
@@ -486,6 +494,20 @@ export const columns: Record<RackKind, Column[]> = {
     { key: 'head_t', name: 'Other end thickness', short: 'Head thick', main: false, help: 'How thick that end is, lying flat' },
   ],
   slant: [{ key: 'width', name: 'Slot width', short: 'Slot', main: true, help: 'Room between two dividers, measured square to them' }],
+  rail: [
+    { key: 'across', name: 'Width at the rail', short: 'Shaft', main: true, help: 'Widest point of the part that goes through: a shaft, a handle under a hammer’s head, or a pair of plier jaws' },
+    { key: 'top_w', name: 'Top width', short: 'Top', main: true, help: 'Widest point of what stays above the rail, such as a handle or a hammer’s head' },
+    { key: 'deep', name: 'Front to back at the rail', short: 'Deep', main: false, help: 'Thickness of the part that goes through, front to back' },
+    { key: 'top_d', name: 'Top, front to back', short: 'Top deep', main: false, help: 'Thickness of what stays above the rail, front to back' },
+    { key: 'long', name: 'Hangs down', short: 'Long', main: false, help: 'Length below the rail' },
+  ],
+  steps: [
+    { key: 'across', name: 'Width', short: 'Width', main: true, help: 'Widest point of the part in the hole. For a hex, across its flats' },
+    { key: 'hole', name: 'Hole depth', short: 'Hole', main: true, help: 'How deep it goes in' },
+    { key: 'deep', name: 'Front to back', short: 'Deep', main: false, help: 'The other way across the part in the hole' },
+    { key: 'top_w', name: 'Width above the hole', short: 'Top', main: false, help: 'Widest point of the handle, so neighbors don’t touch' },
+    { key: 'long', name: 'Length', short: 'Length', main: false, help: 'Overall length. Short things go in front' },
+  ],
 }
 
 /** What to measure on a tool. A cutter in its case is held by the case. */
@@ -520,7 +542,21 @@ export function fromSet(s: ToolSet, rack: Rack): Rack {
 /** The project with another printer. Holders that print in pieces are cut to suit it. */
 export function printing(p: Project, printer: Project['printer']): Project {
   const cut = (r: Rack): Rack => r.split ? { ...r, bed: [printer[0], printer[1]] } : r
-  return { ...p, printer, socket: cut(p.socket), wrench: cut(p.wrench), collet: cut(p.collet), cutter: cut(p.cutter), hand: cut(p.hand), slant: cut(p.slant) }
+  return { ...p, printer, socket: cut(p.socket), wrench: cut(p.wrench), collet: cut(p.collet), cutter: cut(p.cutter), hand: cut(p.hand), slant: cut(p.slant), rail: cut(p.rail), steps: cut(p.steps) }
+}
+
+/** Hand tools or wrenches, ready to hang from a rail. Sizes that were only estimates stay estimates. */
+export function railed(rail: Rack, from: RackDesign, rows: ResolvedRow[], forms: { rails: Stood[]; hand: Record<string, string> }): Rack {
+  const sizes = from.sizes.map((s, i): Row => {
+    const d = rows[i]?.dims ?? {}, v = (k: string) => d[k]?.v ?? 0, flat = from.kind === 'wrench', ratchet = !flat && forms.hand[s.form ?? ''] === 'Ratchets'
+    const want: Record<string, [number, string]> = flat
+      ? { across: [v('shank_w'), 'shank_w'], deep: [Math.min(v('head_t'), v('box_t')), 'box_t'], top_w: [v('box_od'), 'box_od'], top_d: [v('box_t'), 'box_t'], long: [v('length') - v('box_od'), 'length'] }
+      : ratchet ? { across: [v('shaft_d'), 'shaft_d'], deep: [v('shaft_d'), 'shaft_d'], top_w: [v('head_d'), 'head_d'], top_d: [v('head_t'), 'head_t'], long: [v('length') - v('head_l'), 'length'] }
+        : { across: [Math.max(v('shaft_d'), v('head_d')), 'shaft_d'], top_w: [v('handle_d'), 'handle_d'], long: [v('length') - v('handle_l'), 'length'] }
+    const shape = flat || ratchet ? 'wrench' : 'round', near = forms.rails.filter(f => f.shape === shape && (f.id === 'ratchet') === ratchet).sort((a, b) => Math.abs(a.dims[0] - want.across[0]) - Math.abs(b.dims[0] - want.across[0]))[0]
+    return { size: s.size, label: s.label, qty: s.qty, form: near.id, pins: Object.fromEntries(Object.entries(want).filter(([, [n, k]]) => n > 0 && d[k]?.s !== 'estimated').map(([k, [n]]) => [k, { v: tidy(n) }])) }
+  })
+  return { ...rail, sizes }
 }
 
 /** Whether a holder can print in pieces. */

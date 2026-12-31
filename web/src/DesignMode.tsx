@@ -1,15 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { useBuild } from './build.ts'
 import { stl, threemf, together } from './engine/files.ts'
 import { prepare, slug, tooBig } from './engine/pack.ts'
 import type { Bin, Design, Rack, Rect, ToolSet } from './engine/types.ts'
 import { Icon } from './fields.tsx'
-import { begin, startOf, StartPick, type Start } from './looks.tsx'
+import { begin, Looks, startOf, StartPick, type Start } from './looks.tsx'
 import { BinInside, BinOutside, RackOutside } from './panels.tsx'
 import { download, Line, Name, Sheet, type Job, type Mode } from './shared.tsx'
 import { SizeTable } from './SizeTable.tsx'
 import { ThingTable } from './ThingTable.tsx'
-import { add, alter, bare, blocks, byName, called, count, cutters, design, fillUp, fmt, lifted, made, newShelf, openShelf, plainRim, printing, shelves, splits, stretched, taller, type Built, type DesignKind } from './state.ts'
+import { add, alter, bare, blocks, byName, called, count, cutters, design, fillUp, fmt, hangs, lifted, made, newShelf, openShelf, plainRim, printing, railed, shelves, splits, stretched, taller, type Built, type DesignKind } from './state.ts'
 import { ALONE, type Ghost, type Sides } from './viewport.ts'
 
 /** One bin or tool organizer, on its own or being changed inside a drawer. */
@@ -153,6 +153,10 @@ export function DesignMode({ core, p, set, view, read, show, menu, setMenu, mess
     setBin((!editing && kept.current.get(at + k)) || begin(bin, k, !!editing))
   }
 
+  // Tools too long to lie on a wall can hang from a rail instead.
+  const looks = useContext(Looks)
+  const toRail = () => rack && set({ ...p, kind: 'rail', editing: null, rail: railed(p.rail, rack, rows, { rails: looks.rails, hand: Object.fromEntries(looks.forms.map(f => [f.id, f.group])) }) })
+
   return <>
     {built.error && <p className="stop" role={empty ? undefined : 'alert'}><Icon n={empty ? 'info' : 'warn'} />{built.error}</p>}
     {!preview && !built.error && <p className="stop">{error || 'Loading the geometry engine'}</p>}
@@ -161,11 +165,12 @@ export function DesignMode({ core, p, set, view, read, show, menu, setMenu, mess
         <span>In {drawers.find(s => s.id === p.at)?.name}: <b>{editing.name || called(editing.design, p.unit)}</b></span>
         <button type="button" className="btn" aria-label="Next in this drawer" title="Next in this drawer" disabled={p.items.length < 2} onClick={() => step(1)}><Icon n="chev" s={14} /></button>
         <button type="button" className="btn p" title="Back to the drawer (Esc)" onClick={done}>Done</button></>
-      : <><button type="button" className="btn p" onClick={() => send(to ? target : '')}><Icon n="drawer" s={16} />Add to {to?.name ?? 'a new drawer'}</button>
+      : kind === 'rail' ? <span>A tool rail hangs on a wall, so it doesn’t go in a drawer</span>
+      : <>{'hang' in d && d.hang !== 'none' && (!rack || hangs(rack.kind)) && <span className="mut">Without its back:</span>}<button type="button" className="btn p" onClick={() => send(to ? target : '')}><Icon n="drawer" s={16} />Add to {to?.name ?? 'a new drawer'}</button>
         <select aria-label="Which drawer to add it to" value={to ? target : ''} onChange={e => setTarget(e.target.value)}>{drawers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}<option value="">New drawer</option></select></>}</div>}
 
     <aside className="card left" aria-label={rack ? 'Tools' : 'Inside the bin'}>
-      <h2>{rack ? rack.kind === 'collet' && rack.series ? `${rack.series} collets` : { socket: 'Sockets', wrench: 'Wrenches', collet: 'Collets', cutter: cutters[rack.cutter], hand: 'Hand tools', slant: 'Slanted rack' }[rack.kind] : 'Bin'}{rack && <span className="num">{count(rack)}</span>}</h2>
+      <h2>{rack ? rack.kind === 'collet' && rack.series ? `${rack.series} collets` : { socket: 'Sockets', wrench: 'Wrenches', collet: 'Collets', cutter: cutters[rack.cutter], hand: 'Hand tools', slant: 'Slanted rack', rail: 'Tool rail', steps: 'Stepped stand' }[rack.kind] : 'Bin'}{rack && <span className="num">{count(rack)}</span>}</h2>
       <div className="scroll">{rack && byName(rack.kind)
         ? <ThingTable key={kind + p.editing} kind={rack.kind} rack={rack} rows={rows} flagged={flagged} read={read} unit={p.unit} focus={focus} setFocus={setFocus} set={setRack} />
         : rack ? <SizeTable key={kind + p.editing} kind={rack.kind} rack={rack} rows={rows} flagged={flagged} unit={p.unit} sets={sets} read={read} focus={focus} setFocus={setFocus}
@@ -175,7 +180,7 @@ export function DesignMode({ core, p, set, view, read, show, menu, setMenu, mess
 
     <aside className="card right" aria-label="Settings">
       <h2>{rack ? 'Organizer' : 'Outside the bin'}</h2>
-      <div className="scroll">{editing && <div className="sec"><Name p={p} i={editing} set={set} />{bin && <p className="mut sm">Changes here affect only this bin.</p>}</div>}{rack ? <RackOutside key={kind + p.editing} printer={p.printer} kind={rack.kind} value={rack} set={setRack} {...L} /> : bin && <BinOutside whole={!!editing} value={bin} set={setBin} {...L} />}</div>
+      <div className="scroll">{editing && <div className="sec"><Name p={p} i={editing} set={set} />{bin && <p className="mut sm">Changes here affect only this bin.</p>}</div>}{rack ? <RackOutside key={kind + p.editing} printer={p.printer} placed={!!editing} onRail={rack.sizes.length > 0 && rows.length === rack.sizes.length ? toRail : undefined} kind={rack.kind} value={rack} set={setRack} {...L} /> : bin && <BinOutside whole={!!editing} value={bin} set={setBin} {...L} />}</div>
       <section className="checks" aria-label="Checks" aria-live="polite">
         {message && <Line n="warn" t={message} />}
         {full && !editing && <button type="button" className="btn" onClick={() => send('')}>Put it in a new drawer</button>}

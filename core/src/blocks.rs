@@ -184,7 +184,7 @@ impl Rack {
                 standing(side, side, 3.75, m.top, e, 0.6)
             });
             cuts.extend(m.cuts);
-            let tags = self.fitting(m.tags, notes);
+            let tags = self.fitting(m.tags, f64::MAX, notes);
             heights.extend(tags.iter().map(|t| t.z));
             let n = b.has.len();
             let (a, z) = (self.sizes[b.has[0]].text(), self.sizes[b.has[n - 1]].text());
@@ -520,7 +520,7 @@ impl Rack {
                 }
                 y += text + line_d(whole) + 2.0 + spare;
             }
-            let tags = self.fitting(tags, &mut notes);
+            let tags = self.fitting(tags, piece.w - 2.0 * e.size(), &mut notes);
             heights.extend(tags.iter().map(|t| t.z));
             made.push((piece.x, format!("Piece {}", p + 1), cut(fuse(feet), cuts), tags));
         }

@@ -9,6 +9,7 @@ use crate::shape::{Face, Path, Shape};
 use crate::text;
 use crate::texture::{Keep, Patch, Texture, Wrap, left, wrap};
 use crate::units::both;
+use crate::wall::{self, Hang};
 use serde::{Deserialize, Serialize};
 use std::f64::consts::{PI, SQRT_2};
 
@@ -74,7 +75,7 @@ impl Boxed {
             "chest" => self.chest.build()?,
             _ => self.canister.build()?,
         };
-        let [lo, hi] = parts.iter().fold(bounds::EMPTY, |b, p| bounds::join(b, bounds::of(&p.node)));
+        let [lo, hi] = parts.iter().filter(|p| p.name != wall::HOOK).fold(bounds::EMPTY, |b, p| bounds::join(b, bounds::of(&p.node)));
         Ok(Made { parts, size: [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]], reach: [lo[0], lo[1], hi[0], hi[1]], notes, nest })
     }
 }
@@ -1146,6 +1147,8 @@ pub struct Chest {
     /// What is written on each drawer, from the top.
     pub labels: Vec<String>,
     pub text_size: f64,
+    #[serde(flatten)]
+    pub hang: Hang,
 }
 
 impl Default for Chest {
@@ -1165,6 +1168,7 @@ impl Default for Chest {
             font: "plex".into(),
             labels: vec![],
             text_size: 8.0,
+            hang: Hang::default(),
         }
     }
 }
@@ -1176,7 +1180,8 @@ impl Chest {
     fn build(&self) -> Result<Done, String> {
         finite(&[self.nx, self.ny, self.tall, self.wall, self.text_size])?;
         let mut notes = vec![];
-        let base = Base { kind: if self.feet { "grid" } else { "flat" }.into(), magnets: self.magnets, ..Base::default() };
+        let feet = self.feet && !self.hang.on();
+        let base = Base { kind: if feet { "grid" } else { "flat" }.into(), magnets: self.magnets, ..Base::default() };
         let cells = |v: f64| v.round().clamp(1.0, 9.0);
         let (nx, ny) = (cells(self.nx), cells(self.ny));
         let (w, d) = (nx * base.pitch - base.clearance, ny * base.pitch - base.clearance);
@@ -1199,7 +1204,7 @@ impl Chest {
         }
         let floor = |k: usize| z0 + shelf + (n - 1 - k) as f64 * step;
         cuts.extend((0..n).map(|k| bar(-iw / 2.0, front - 1.0, floor(k), iw / 2.0, d / 2.0 - t, floor(k) + tall + over)));
-        let faces: Vec<Face> = Shape::new("rect", w, d, r).faces().into_iter().filter(|f| f.looks()[1] > -0.5).collect();
+        let faces: Vec<Face> = Shape::new("rect", w, d, r).faces().into_iter().filter(|f| f.looks()[1] > -0.5 && !(self.hang.on() && f.looks()[1] > 0.5)).collect();
         cuts.extend(dress(&faces, [z0 + 2.0, h - 2.0], t, &self.texture, None, &mut notes));
         let mut parts = vec![part("Housing", "print", cut(fuse(solids), cuts), None, None)];
 
@@ -1263,11 +1268,15 @@ impl Chest {
             notes.push(info(format!(
                 "The housing bridges {} over each drawer. {}",
                 both(iw),
-                if self.feet { "Turn on support inside it if your printer sags, or turn off the feet and print it on its back." } else { "Print it on its back to avoid that." }
+                if feet { "Turn on support inside it if your printer sags, or turn off the feet and print it on its back." } else { "It exports lying on its back, which avoids that." }
             )));
         }
-        if !self.feet {
+        if !feet {
             parts[0].bed = Some(BACK);
+        }
+        if self.hang.on() {
+            let body = wall::Body { backs: 1, top: h + rim, lap: 0.8, under: 6.0, clear: true };
+            self.hang.fit(&mut parts, &mut [], &body, 0.0, &mut notes)?;
         }
         notes.push(info(format!("The pulls stand out {} in front.", both(PULL[0]))));
         Ok((parts, notes, vec![]))

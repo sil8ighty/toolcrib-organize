@@ -6,6 +6,7 @@ import type { Boxed, OutlineKind, Output, Rect, Shape, Texture } from './engine/
 import { Check, Count, Entry, Icon, Length, Section } from './fields.tsx'
 import { FontPick, Looks, OutlinePick, TexturePick } from './looks.tsx'
 import { download, Line, Sheet, type Job, type Mode } from './shared.tsx'
+import { WallFields } from './panels.tsx'
 import { printing } from './state.ts'
 import { ALONE, type Ghost, type Sides } from './viewport.ts'
 
@@ -240,10 +241,11 @@ export function BoxMode({ core, p, set, view, read, show, menu, setMenu, message
             <Length {...L} label="Gasket thickness" mm={c.gasket} set={sc('gasket')} max={4} auto="None" />
           </Section>
         </>}
+        {shape === 'chest' && <WallFields value={u} set={(v, t) => put({ chest: v }, `chest.${t ?? 'hang'}`)} {...L} />}
         {shape === 'chest' && <Section title="Stacking and walls" open>
           <Check label="Lip on top" on={u.lip} set={su('lip')} hint="A Gridfinity bin or tray of the same size stacks on it" />
-          <Check label="Gridfinity feet" on={u.feet} set={su('feet')} hint="Without them the housing prints on its back" />
-          {u.feet && <Check label="Magnet holes" on={u.magnets} set={su('magnets')} />}
+          {u.hang === 'none' && <Check label="Gridfinity feet" on={u.feet} set={su('feet')} hint="Without them the housing prints on its back" />}
+          {u.feet && u.hang === 'none' && <Check label="Magnet holes" on={u.magnets} set={su('magnets')} />}
           <Length {...L} label="Wall" mm={u.wall} set={su('wall')} min={1.6} max={5} />
         </Section>}
         {shape === 'tipout' && <>

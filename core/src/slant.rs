@@ -139,7 +139,7 @@ impl Rack {
                 }
                 y += text + deep + 6.0 + spare;
             }
-            let tags = self.fitting(tags, &mut notes);
+            let tags = self.fitting(tags, w - 2.0 * e.size(), &mut notes);
             labelled |= !tags.is_empty();
             made.push((piece.x, format!("Piece {}", p + 1), cut(fuse(feet), cuts), tags));
         }

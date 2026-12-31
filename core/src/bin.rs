@@ -9,6 +9,7 @@ use crate::shape::Face;
 use crate::text;
 use crate::texture::{Patch, Texture, left};
 use crate::units::both;
+use crate::wall::Hang;
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
 
@@ -281,6 +282,8 @@ pub struct Bin {
 
     #[serde(flatten)]
     pub rim: Rim,
+    #[serde(flatten)]
+    pub wall_back: Hang,
 }
 
 impl Default for Bin {
@@ -347,6 +350,7 @@ impl Default for Bin {
             edge: "chamfer".into(),
             edge_size: 1.0,
             rim: Rim::default(),
+            wall_back: Hang::default(),
         }
     }
 }

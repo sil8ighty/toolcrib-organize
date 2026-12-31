@@ -12,6 +12,7 @@ use crate::sizing::{Cell, Row, Source, nominal, resolve};
 use crate::split::{self, PAD};
 use crate::text;
 use crate::units::{INCH, Unit, both, trim};
+use crate::wall::Hang;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -132,6 +133,8 @@ pub struct Rack {
 
     #[serde(flatten)]
     pub rim: Rim,
+    #[serde(flatten)]
+    pub wall: Hang,
 }
 
 impl Default for Rack {
@@ -194,6 +197,7 @@ impl Default for Rack {
             group: vec![],
             sizing: false,
             rim: Rim::default(),
+            wall: Hang::default(),
         }
     }
 }
@@ -534,8 +538,9 @@ impl Rack {
         (nx * b.pitch - b.clearance + ex, ny * b.pitch - b.clearance + ey, nx, ny)
     }
 
-    /// Shrinks labels to their room and leaves out those too small to print.
-    pub(crate) fn fitting(&self, tags: Vec<Tag>, notes: &mut Vec<Note>) -> Vec<Tag> {
+    /// Shrinks labels to their room and to a top this wide, and leaves out those
+    /// too small to print.
+    pub(crate) fn fitting(&self, tags: Vec<Tag>, flat: f64, notes: &mut Vec<Note>) -> Vec<Tag> {
         let (mut kept, mut left_off) = (vec![], false);
         for mut g in tags {
             let Some(t) = text::layout(&self.font, &g.text, g.size) else {
@@ -543,6 +548,12 @@ impl Rack {
             };
             if t.width > g.room {
                 g.size *= g.room / t.width;
+            }
+            // Big letters at the narrow last tool of a line would pass the side.
+            let across = if g.turn == 0.0 { t.width } else { t.tall } / 2.0 * g.size / t.height;
+            let most = flat / 2.0 - 0.2 - g.x.abs();
+            if across > most {
+                g.size *= (most / across).max(0.0);
             }
             if g.size < 1.5 {
                 left_off = true;
@@ -797,7 +808,7 @@ impl Rack {
             }
             feet.extend(self.block(w, d, &stairs, z0));
             tools.extend(holes);
-            let labels = self.fitting(labels, &mut notes);
+            let labels = self.fitting(labels, w - 2.0 * e.size(), &mut notes);
             heights.extend(labels.iter().map(|t| t.z));
             made.push((piece.x, format!("Piece {}", p + 1), cut(fuse(feet), tools), labels));
         }
@@ -1087,7 +1098,7 @@ impl Rack {
                     }
                 }
             }
-            let labels = self.fitting(labels, &mut notes);
+            let labels = self.fitting(labels, w - 2.0 * e.size(), &mut notes);
             heights.extend(labels.iter().map(|t| t.z));
             made.push((piece.x, format!("Piece {}", p + 1), cut(fuse(feet), cuts), labels));
         }
@@ -1190,7 +1201,7 @@ impl Rack {
 
 /// A round opening from z up through the surface at `top`, `r(h)` wide at a
 /// height h above its floor, with its rim finished.
-fn opening(x: f64, y: f64, z: f64, top: f64, r: &dyn Fn(f64) -> f64, rim: Edge) -> Node {
+pub(crate) fn opening(x: f64, y: f64, z: f64, top: f64, r: &dyn Fn(f64) -> f64, rim: Edge) -> Node {
     let deep = top - z;
     let e = rim.size();
     let at = r(deep - e);
@@ -1305,7 +1316,7 @@ mod tests {
                 turn: 0.0,
             };
             let z = |tags| {
-                let kept = r.fitting(tags, &mut vec![]);
+                let kept = r.fitting(tags, 200.0, &mut vec![]);
                 r.height(20.0, &kept.iter().map(|t| t.z).collect::<Vec<_>>())
             };
             let up = if style == "engraved" { 0.0 } else { RAISE };

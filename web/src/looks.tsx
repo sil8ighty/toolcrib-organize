@@ -4,7 +4,7 @@ import { Icon, Length, type Read } from './fields.tsx'
 import type { Unit } from './state.ts'
 
 /** Fonts, textures and outlines, drawn by the core. */
-export const Looks = createContext<Samples>({ fonts: [], textures: [], outlines: [], forms: [] })
+export const Looks = createContext<Samples>({ fonts: [], textures: [], outlines: [], forms: [], rails: [], stands: [] })
 
 const Tile = (p: { name: string; on: boolean; pick: () => void; title?: string; children: ReactNode }) =>
   <button type="button" aria-pressed={p.on} title={p.title} onClick={p.pick}>{p.children}<span>{p.name}</span></button>

@@ -491,7 +491,7 @@ impl Rack {
         }
         cuts.extend(holes);
         let body = cut(fuse(solids), cuts);
-        let labels = self.fitting(labels, &mut notes);
+        let labels = self.fitting(labels, w - 2.0 * e.size(), &mut notes);
         let heights: Vec<f64> = labels.iter().map(|t| t.z).collect();
         let swap = swaps(&self.label_style, &heights, top, &mut notes);
         let parts = self.finish(body, labels, &mut notes);
@@ -563,7 +563,11 @@ impl Rack {
         if t.is_empty() || self.label_style == "none" {
             (0.0, String::new())
         } else {
-            (self.title_size() + 2.0, t.to_string())
+            let size = self.title_size();
+            (
+                (size + 2.0).max(text::tall(&self.font, t, size) - 0.6),
+                t.to_string(),
+            )
         }
     }
 
@@ -581,7 +585,17 @@ impl Rack {
             _ => (0..n).any(|i| width(i) > room(i) - 1.0),
         };
         let longest = (0..n).map(width).fold(0.0, f64::max).clamp(self.label_size, 40.0);
-        (along, if along { longest } else { self.label_size })
+        (along, if along { longest } else { self.line_height() })
+    }
+
+    /// Depth of a strip for numbers that read left to right. There is 1.2 mm
+    /// past each side of it, which a slash may use up but not cross.
+    pub(crate) fn line_height(&self) -> f64 {
+        if self.label_style == "none" {
+            return self.label_size;
+        }
+        let tall = |s: &str| text::tall(&self.font, s, self.label_size) - 2.2;
+        self.sizes.iter().map(|r| tall(r.text())).fold(self.label_size, f64::max)
     }
 
     /// Runs of one line that share a printed size.
@@ -601,7 +615,7 @@ impl Rack {
         if !turns {
             return Lanes {
                 along: false,
-                strip: self.label_size,
+                strip: self.line_height(),
                 wide,
                 lines,
             };
@@ -695,6 +709,34 @@ mod tests {
     }
     fn made(r: &Rack) -> crate::Output {
         build(&Design::Cutter(r.clone())).unwrap()
+    }
+
+    #[test]
+    fn letters_stay_on_the_holder() {
+        // A slash and a bracket reach past the capitals on both sides.
+        for hold in ["lay", "case", "stand"] {
+            for turn in ["across", "along"] {
+                for title in ["", "Mills (1/2)"] {
+                    for label_size in [3.0, 5.0, 8.0, 14.0] {
+                        let o = made(&Rack {
+                            hold: hold.into(),
+                            title: title.into(),
+                            edge: "sharp".into(),
+                            label_style: "inlay".into(),
+                            label_turn: turn.into(),
+                            label_size,
+                            ..set("1/2, 5/8, 3/4", "in")
+                        });
+                        let text = o.parts.iter().find(|p| p.role == "label").unwrap();
+                        let [lo, hi] = crate::bounds::of(&text.node);
+                        for k in 0..2 {
+                            let out = lo[k].abs().max(hi[k]) - o.size[k] / 2.0;
+                            assert!(out <= 0.0, "{hold} {turn} {title:?} {label_size}: {out}");
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

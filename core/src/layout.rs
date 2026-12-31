@@ -914,7 +914,16 @@ impl Drawer {
             }
             r
         };
-        let mut all: Vec<Item> = items.iter().map(|i| next.put(i, place(i, false)).unwrap_or(i.clone())).collect();
+        // Half a cell at the end of one plate can be inside a whole cell of the
+        // next, where only half-size feet sit.
+        let halved = |i: &Item| {
+            let small = Item { half: true, ..i.clone() };
+            (i.soft && next.sits(i)).then(|| next.put(&small, place(i, false))).flatten()
+        };
+        let mut all: Vec<Item> = items
+            .iter()
+            .map(|i| next.put(i, place(i, false)).or_else(|| halved(i)).unwrap_or(i.clone()))
+            .collect();
         let clear = |all: &[Item], k: usize, r: Rect| {
             let room = if next.sits(&all[k]) { r } else { grown(r, BETWEEN - 0.02) };
             !(0..all.len()).any(|j| j != k && hits(room, all[j].body()))
@@ -1217,6 +1226,44 @@ mod tests {
                 assert!((now[2] - (width - 0.5)).abs() < 1e-6 && now[1] == 0.5, "{grid} {width} {now:?}");
                 assert!(n.plan(&[n.put(&items[0], now).unwrap()]).unwrap().troubles.is_empty());
             }
+        }
+    }
+
+    #[test]
+    fn half_a_cell_at_the_end_moves_to_a_longer_plate() {
+        // The first plate ends in half a cell, where whole feet can sit.
+        let d = Drawer {
+            width: 330.9,
+            half: true,
+            ..Drawer::default()
+        };
+        let s = d.sides().0;
+        assert_eq!(s.cells.iter().sum::<f64>(), 7.5);
+        let y = d.sides().1.start + 0.25;
+        let x = s.start + 7.0 * 42.0 + 0.25;
+        let r = d.to_wall(&[], "", [x, y, x + 20.5, y + 41.5], 0.5, [false, false, true, false]);
+        let whole = Item {
+            half: false,
+            ..bin(0, r, &d)
+        };
+        let end = d.put(&whole, r).unwrap();
+        assert!(end.over[2] > 0.0);
+        let n = Drawer { width: 443.24, ..d.clone() };
+        // A neighbour past it may leave no room to grow to the wall.
+        for blocked in [false, true] {
+            let mut all = vec![end.clone()];
+            if blocked {
+                let v = n.sides().0.start + 8.0 * 42.0 + 0.25;
+                let far = [v - 42.0 * 0.5, y, v + 41.0, y + 41.5];
+                let next = Item { half: true, ..bin(1, far, &n) };
+                all.push(n.put(&next, far).unwrap());
+            }
+            let m = d.carry(&n, &all, [256.0, 256.0]).unwrap();
+            let now = m.iter().find(|m| m.id == "0").unwrap().at;
+            let fit = n.fit(now, false, 0.5).or_else(|| n.fit(now, true, 0.5));
+            assert!(fit.is_some(), "{blocked} {now:?}");
+            let there = n.put(&Item { half: true, ..end.clone() }, now).unwrap();
+            assert!(n.plan(&[there]).unwrap().troubles.is_empty(), "{blocked} {now:?}");
         }
     }
 

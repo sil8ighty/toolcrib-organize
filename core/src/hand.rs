@@ -69,7 +69,7 @@ pub const FORMS: [Form; 31] = [
 type Stretch = (f64, f64, f64, f64);
 
 /// A round outline in the plane a prism is swept from.
-fn disc(x: f64, z: f64, r: f64) -> Loop {
+pub(crate) fn disc(x: f64, z: f64, r: f64) -> Loop {
     Loop {
         start: [x - r, z],
         segs: vec![Seg::Arc([x, z - r], [x + r, z]), Seg::Arc([x, z + r], [x - r, z])],
@@ -332,7 +332,7 @@ impl Rack {
                 }
                 y += text + line + gap + spare;
             }
-            let tags = self.fitting(tags, &mut notes);
+            let tags = self.fitting(tags, piece.w - 2.0 * e.size(), &mut notes);
             heights.extend(tags.iter().map(|t| t.z));
             made.push((piece.x, format!("Piece {}", p + 1), cut(fuse(feet), cuts), tags));
         }

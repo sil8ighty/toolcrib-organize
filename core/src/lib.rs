@@ -11,6 +11,7 @@ pub mod foam;
 pub mod hand;
 pub mod layout;
 pub mod outline;
+pub mod rail;
 pub mod rails;
 pub mod photo;
 pub mod recipe;
@@ -20,11 +21,13 @@ pub mod sheet;
 pub mod sizing;
 pub mod slant;
 pub mod split;
+pub mod steps;
 pub mod text;
 pub mod texture;
 pub mod tools;
 pub mod trace;
 pub mod units;
+pub mod wall;
 
 use drawer::{Drawer, Item};
 use recipe::{Note, Part, Reference};
@@ -44,6 +47,10 @@ pub enum Design {
     Cutter(tools::Rack),
     Hand(tools::Rack),
     Slant(tools::Rack),
+    /// A shelf on the wall that tools hang from.
+    Rail(tools::Rack),
+    /// Rows of holes that rise toward the back.
+    Steps(tools::Rack),
     Box(boxes::Boxed),
 }
 
@@ -68,19 +75,62 @@ pub struct Output {
     pub nest: Vec<boxes::Beside>,
 }
 
+/// The same design ready for a back, when it is to hang on a wall. Its feet go,
+/// and the depth asked for leaves room for the plate.
+fn hung(d: &Design) -> Option<Design> {
+    let rack = |r: &tools::Rack| {
+        let mut r = r.clone();
+        r.base.kind = "flat".into();
+        if r.depth > 0.0 {
+            r.depth = (r.depth - r.wall.thick()).max(1.0);
+        }
+        r
+    };
+    Some(match d {
+        Design::Bin(b) if b.wall_back.on() => {
+            let mut b = b.clone();
+            b.base.kind = "flat".into();
+            b.depth = (b.depth - b.wall_back.thick()).max(1.0);
+            // Nothing on the back shows, and holes there would be shut.
+            b.textured[1] = false;
+            b.cutouts[1] = false;
+            b.sides[0].clear();
+            Design::Bin(b)
+        }
+        Design::Socket(r) if r.wall.on() => Design::Socket(rack(r)),
+        Design::Collet(r) if r.wall.on() => Design::Collet(rack(r)),
+        Design::Cutter(r) if r.wall.on() => Design::Cutter(rack(r)),
+        Design::Slant(r) if r.wall.on() => Design::Slant(rack(r)),
+        Design::Steps(r) if r.wall.on() => Design::Steps(rack(r)),
+        Design::Rail(r) => {
+            let mut r = r.clone();
+            // It is no use without a wall.
+            if !r.wall.on() {
+                r.wall.hang = "screws".into();
+            }
+            Design::Rail(rack(&r))
+        }
+        _ => return None,
+    })
+}
+
 pub fn build(d: &Design) -> Result<Output, String> {
-    let (mut parts, refs, rows, size, mut notes, swap, tall, rim, body) = match d {
+    let ready = hung(d);
+    let d = ready.as_ref().unwrap_or(d);
+    let (mut parts, mut refs, rows, mut size, mut notes, swap, tall, rim, body) = match d {
         Design::Bin(b) => {
             let o = b.build()?;
             (o.parts, vec![], vec![], o.size, o.notes, o.swap, None, &b.rim, o.body)
         }
-        Design::Socket(r) | Design::Wrench(r) | Design::Collet(r) | Design::Cutter(r) | Design::Hand(r) | Design::Slant(r) => {
+        Design::Socket(r) | Design::Wrench(r) | Design::Collet(r) | Design::Cutter(r) | Design::Hand(r) | Design::Slant(r) | Design::Rail(r) | Design::Steps(r) => {
             let o = match d {
                 Design::Socket(_) => r.within(tools::Rack::sockets),
                 Design::Wrench(_) => r.within(tools::Rack::wrenches),
                 Design::Cutter(_) => r.within(tools::Rack::cutters),
                 Design::Hand(_) => r.within(tools::Rack::hand_tools),
                 Design::Slant(_) => r.within(tools::Rack::slanted),
+                Design::Rail(_) => r.within(tools::Rack::railed),
+                Design::Steps(_) => r.within(tools::Rack::stepped),
                 _ => r.within(tools::Rack::collets),
             }?;
             let body = (r.base.z0() + 1.0, o.top);
@@ -91,13 +141,29 @@ pub fn build(d: &Design) -> Result<Output, String> {
             return Ok(Output { parts: o.parts, refs: vec![], rows: vec![], size: o.size, reach: o.reach, top: o.size[2], swap: None, rim: None, notes: o.notes, nest: o.nest });
         }
     };
+    if ready.is_some() {
+        let (hang, back) = match d {
+            Design::Bin(b) => {
+                let e = recipe::Edge::parse(&b.edge, b.edge_size).size();
+                (&b.wall_back, wall::Body { backs: 1, top: size[2], lap: (b.wall / 2.0).min(0.6), under: 1.5 + e, clear: true })
+            }
+            Design::Socket(r) | Design::Collet(r) | Design::Cutter(r) | Design::Slant(r) | Design::Rail(r) | Design::Steps(r) => {
+                let e = r.edges().size();
+                (&r.wall, wall::Body { backs: usize::MAX, top: body.1, lap: (e + 0.4).max(0.8), under: 0.6 + e, clear: false })
+            }
+            _ => unreachable!(),
+        };
+        let t = hang.thick();
+        let h = hang.fit(&mut parts, &mut refs, &back, -t / 2.0, &mut notes)?;
+        size = [size[0].max(if parts.iter().filter(|p| p.role == "print").count() == 1 { wall::LEAST } else { 0.0 }), size[1] + t, size[2].max(h)];
+    }
     // Blocks come in several heights, so one rim height can't suit them.
     let plain = matches!(d, Design::Wrench(r) | Design::Hand(r) if r.hold == "blocks");
     let rim = if plain { None } else { rim.paint(&mut parts, body.0, body.1, &mut notes) };
     // Pieces of one holder have much the same to say.
     let mut said = std::collections::HashSet::new();
     notes.retain(|n| said.insert(n.text.clone()));
-    let all = parts.iter().map(|p| &p.node).chain(refs.iter().map(|r| &r.node));
+    let all = parts.iter().filter(|p| p.name != wall::HOOK).map(|p| &p.node).chain(refs.iter().map(|r| &r.node));
     let [lo, hi] = all.fold(bounds::EMPTY, |b, n| bounds::join(b, bounds::of(n)));
     Ok(Output {
         parts,
@@ -335,7 +401,7 @@ fn samples() -> Value {
             json!({ "id": id, "name": name, "ratio": d, "d": drawn([&s.outline(0.0)], 0.0) })
         })
         .collect();
-    json!({ "fonts": fonts, "textures": textures, "outlines": outlines, "forms": hand::FORMS })
+    json!({ "fonts": fonts, "textures": textures, "outlines": outlines, "forms": hand::FORMS, "rails": rail::FORMS, "stands": steps::FORMS })
 }
 
 fn handle(input: &[u8]) -> Result<Value, String> {
