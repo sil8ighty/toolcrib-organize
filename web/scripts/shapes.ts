@@ -12,15 +12,15 @@ const { core, mesh, solid } = await engines(process.argv[5] !== 'quick'), start 
 const moved = (s: Manifold, m: Motion, by: number): Manifold => { const [x, y, z] = m.at, a = m.turn * by; return s.translate(-x, -y, -z).rotate(m.axis === 'x' ? [a, 0, 0] : [0, 0, a]).translate(x, y, z + m.rise * by) }
 for (let seed = first; performance.now() - t0 < limit; seed++) {
   const r = dice(seed + 3e6), num = (a: number, b: number) => +(a + r() * (b - a)).toFixed(2), some = <T,>(l: T[]) => l[Math.floor(r() * l.length)], text = () => some(['', '', 'M4', 'DRILL BITS', '1/4-20 x 3/4', 'Q & A %'])
-  const texture: Texture = { kind: some(['none', 'ribs', 'bands', 'diamond', 'hex', 'brick', 'tread', 'studs']), size: num(3, 15), depth: num(0.2, 1.2) }, font = some(core.samples().fonts.map(f => f.id))
+  const surface = (): Texture => ({ kind: some(core.samples().textures.map(t => t.id)), size: num(3, 15), depth: num(0.2, 1.2) }), texture = surface(), lid_look = r() < 0.5 ? null : surface(), font = some(core.samples().fonts.map(f => f.id))
   const kind = only ?? some(['canister', 'tipout', 'case', 'bin']), outline = some<OutlineKind>(['round', 'oval', 'hexagon', 'octagon', 'rect', ...(kind === 'tipout' ? [] : ['half' as const]), ...(kind === 'canister' ? ['triangle' as const] : [])])
   const box: Boxed = { ...start.box, shape: kind as Boxed['shape'],
-    canister: { ...start.box.canister, outline, across: num(40, 180), depth: num(40, 180), corner: num(1, 15), height: num(35, 160), wall: num(1.2, 3), lid: r() < 0.6 ? 0 : num(15, 40), pitch: num(2.5, 5), grip: r() < 0.4, lid_texture: r() < 0.7, texture, font, text: text(), text_size: num(4, 20), side: text(), side_size: num(4, 20) },
+    canister: { ...start.box.canister, outline, across: num(40, 180), depth: num(40, 180), corner: num(1, 15), height: num(35, 160), wall: num(1.2, 3), lid: r() < 0.6 ? 0 : num(15, 40), pitch: num(2.5, 5), grip: r() < 0.4, lid_texture: r() < 0.7, lid_look, texture, font, text: text(), text_size: num(4, 20), side: text(), side_size: num(4, 20) },
     tipout: { ...start.box.tipout, outline, width: num(70, 220), depth: num(45, 140), height: num(70, 200), corner: num(1, 15), wall: num(1.2, 3), tip: num(20, 60), cells: 1 + Math.floor(r() * 3), join: r() < 0.5, mount: r() < 0.5, texture, font, text: text(), text_size: num(4, 20) },
-    case: { ...start.box.case, outline, width: num(50, 220), depth: num(50, 180), base: num(20, 60), lid: num(10, 40), wall: num(2.4, 5), corner: num(1, 25), cols: 1 + Math.floor(r() * 3), rows: 1 + Math.floor(r() * 3), screw: some([20, 25, 30]), texture, font, text: text(), text_size: num(4, 20), side: text(), side_size: num(4, 15) } }
+    case: { ...start.box.case, outline, width: num(50, 220), depth: num(50, 180), base: num(20, 60), lid: num(10, 40), wall: num(2.4, 5), corner: num(1, 25), cols: 1 + Math.floor(r() * 3), rows: 1 + Math.floor(r() * 3), screw: some([20, 25, 30]), lid_look, texture, font, text: text(), text_size: num(4, 20), side: text(), side_size: num(4, 15) } }
   const open = r() < 0.4, bin: Bin = { ...start.bin, base: { ...start.bin.base, kind: r() < 0.7 ? 'grid' : 'flat' }, nx: 1 + Math.floor(r() * 4), ny: 1 + Math.floor(r() * 4), width: num(40, 200), depth: num(40, 200), units: 3 + Math.floor(r() * 10), wall: num(0.8, 2.6), texture, font, textured: [r() < 0.8, r() < 0.8, r() < 0.8, r() < 0.8], front: text(), sides: [text(), text(), text()], front_size: num(4, 30), lid: some(['none', 'flat', 'stack']), lid_text: text(), lid_text_size: num(4, 30), open_front: open, card: open && r() < 0.5, card_text: 'M4', cutouts: [r() < 0.2, r() < 0.2, r() < 0.2, r() < 0.2], vents: r() < 0.1, labels: ['A1', '3/8'], cols: [1, 1] }
   if (process.env.SHOW) console.log(JSON.stringify(kind === 'bin' ? bin : box[kind as 'case']))
-  const say = (t: string) => bad.push(`${seed} ${kind} ${kind === 'bin' ? '' : outline} ${texture.kind}: ${t}`)
+  const say = (t: string) => bad.push(`${seed} ${kind} ${kind === 'bin' ? '' : outline} ${texture.kind}${lid_look ? `/${lid_look.kind}` : ''}: ${t}`)
   try {
     let o; try { o = core.build(kind === 'bin' ? { ...bin, kind: 'bin' } : { ...box, kind: 'box' }) } catch (e) { const m = String((e as Error).message); if (/panic|unreachable/.test(m)) say(m); const k = m.replace(/[\d.]+/g, 'N'); refused[k] = (refused[k] ?? 0) + 1; continue }
     const live = o.parts.map(p => mesh.solid(p.node)), [body, second, third] = live
@@ -51,7 +51,7 @@ for (let seed = first; performance.now() - t0 < limit; seed++) {
     if (quick) { live.forEach((m, i) => { const p = weld(mesh.bare(m)), c = mesh.closed(p.positions, p.indices); if (!c.ok || m.decompose().length !== 1) say(`${o.parts[i].name} is not one closed piece`) }); mesh.clear(); continue }
     const t1 = performance.now(), shapes = o.parts.map(p => solid.build(p.node)), took = performance.now() - t1, { text: step, back } = solid.step(shapes), closed = live.map(m => weld(mesh.bare(m))).map(p => mesh.closed(p.positions, p.indices)), facts = shapes.map(s => ({ facts: solid.facts(s) }))
     for (const c of verify(o.parts, { step, back, parts: facts }, closed)) if (!c.ok) say(`${c.text} ${o.parts.map((p, i) => `${p.name} ${facts[i].facts.valid} ${facts[i].facts.solids} ${facts[i].facts.volume.toFixed(0)}/${closed[i].volume.toFixed(0)}`).join(', ')}`)
-    slow.push([took, `${seed} ${kind} ${outline} ${texture.kind}`])
+    slow.push([took, `${seed} ${kind} ${outline} ${texture.kind}${lid_look ? `/${lid_look.kind}` : ''}`])
   } catch (e) { say(String(e).slice(0, 200)) }
   mesh.clear(); if (!quick) solid.clear()
 }

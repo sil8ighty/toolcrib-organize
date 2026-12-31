@@ -292,7 +292,8 @@ pub struct Part {
     pub motion: Option<Motion>,
 }
 
-/// A turn about an axis through `at`, in degrees, with a climb along z.
+/// A turn about an axis through `at`, in degrees, with a climb along z. Along
+/// Y it is a slide instead: `rise` goes back, and nothing turns.
 #[derive(Clone, Debug, Serialize)]
 pub struct Motion {
     pub at: [f64; 3],

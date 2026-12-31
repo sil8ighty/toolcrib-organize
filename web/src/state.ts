@@ -3,13 +3,15 @@ import type { Core } from './engine/core.ts'
 
 export type DesignKind = Design['kind']
 export type Kind = DesignKind | 'drawer' | 'foam' | 'box'
-export type RackKind = 'socket' | 'wrench' | 'collet' | 'cutter'
+export type RackKind = 'socket' | 'wrench' | 'collet' | 'cutter' | 'hand' | 'slant'
+/** Kinds whose tools go by name, not by size. */
+export const byName = (k: RackKind) => k === 'hand' || k === 'slant'
 export type Unit = 'mm' | 'in'
 /** An organizer in the drawer. It keeps its own copy of its design. */
 export interface Placed { id: string; name?: string; design: Design; x: number; y: number; turn: number }
 export interface Shelf { id: string; name: string; drawer: Drawer; items: Placed[] }
 export interface Project {
-  kind: Kind; bin: Bin; socket: Rack; wrench: Rack; collet: Rack; cutter: Rack; unit: Unit; printer: [number, number, number]
+  kind: Kind; bin: Bin; socket: Rack; wrench: Rack; collet: Rack; cutter: Rack; hand: Rack; slant: Rack; unit: Unit; printer: [number, number, number]
   /** The open drawer. `drawers` lists them all, but its copy of the open one is out of date: use `shelves`. */
   drawer: Drawer; items: Placed[]; drawers: Shelf[]; at: string
   /** The foam insert, with its traced tools. */
@@ -44,8 +46,12 @@ export function called(d: Design, unit: Unit): string {
     return d.base.kind === 'grid' ? `Bin ${d.nx} × ${d.ny}` : `Tray ${fmt(d.width, unit, unit === 'in' ? 2 : 0)} × ${fmt(d.depth, unit, unit === 'in' ? 2 : 0)}`
   }
   if (d.kind !== 'wrench' && d.title.trim()) return d.title.trim()
+  if (byName(d.kind)) {
+    const l = d.sizes.map(s => s.label || s.size), what = d.kind === 'hand' ? 'Hand tools' : 'Slanted rack'
+    return l.length ? `${what}: ${l.slice(0, 2).join(', ')}${l.length > 2 ? ` and ${l.length - 2} more` : ''}` : what
+  }
   const s = d.sizes, tail = seriesNamed(d) || s.length && gauge(s.at(-1)!.size) ? '' : d.system === 'mm' ? ' mm' : ' in'
-  return `${d.kind === 'collet' && d.series ? d.series + ' collets' : { socket: 'Sockets', wrench: 'Wrenches', collet: 'Collets', cutter: cutters[d.cutter] }[d.kind]} ${s[0]?.size ?? ''}${s.length > 1 ? ` to ${s.at(-1)!.size}` : ''}${tail}`
+  return `${d.kind === 'collet' && d.series ? d.series + ' collets' : { socket: 'Sockets', wrench: 'Wrenches', collet: 'Collets', cutter: cutters[d.cutter], hand: '', slant: '' }[d.kind]} ${s[0]?.size ?? ''}${s.length > 1 ? ` to ${s.at(-1)!.size}` : ''}${tail}`
 }
 
 const outputs = new Map<string, Output | string>()
@@ -470,6 +476,16 @@ export const columns: Record<RackKind, Column[]> = {
     { key: 'length', name: 'Length', short: 'Length', main: true, help: 'Overall length' },
     { key: 'flute', name: 'Length of cut', short: 'Cut', main: false, help: 'Length of the cutting part. It only changes the picture' },
   ],
+  hand: [
+    { key: 'length', name: 'Length', short: 'Length', main: true, help: 'Overall length' },
+    { key: 'handle_d', name: 'Handle diameter', short: 'Handle', main: true, help: 'Widest point of the handle, or of an extension’s socket end' },
+    { key: 'shaft_d', name: 'Shaft diameter', short: 'Shaft', main: true, help: 'Widest point of the shaft' },
+    { key: 'handle_l', name: 'Handle length', short: 'Handle long', main: false, help: 'How long the thick end is' },
+    { key: 'head_d', name: 'Other end width', short: 'Head', main: false, help: 'Widest point of the other end, such as a ratchet’s head. The same as the shaft for a plain one' },
+    { key: 'head_l', name: 'Other end length', short: 'Head long', main: false, help: 'How long that end is' },
+    { key: 'head_t', name: 'Other end thickness', short: 'Head thick', main: false, help: 'How thick that end is, lying flat' },
+  ],
+  slant: [{ key: 'width', name: 'Slot width', short: 'Slot', main: true, help: 'Room between two dividers, measured square to them' }],
 }
 
 /** What to measure on a tool. A cutter in its case is held by the case. */
@@ -500,6 +516,15 @@ export function fromSet(s: ToolSet, rack: Rack): Rack {
     sizes: s.rows.map(r => ({ size: r.size, pins: Object.fromEntries(Object.entries(r.dims).map(([k, v]) => [k, { v, published: true }])) })),
   }
 }
+
+/** The project with another printer. Holders that print in pieces are cut to suit it. */
+export function printing(p: Project, printer: Project['printer']): Project {
+  const cut = (r: Rack): Rack => r.split ? { ...r, bed: [printer[0], printer[1]] } : r
+  return { ...p, printer, socket: cut(p.socket), wrench: cut(p.wrench), collet: cut(p.collet), cutter: cut(p.cutter), hand: cut(p.hand), slant: cut(p.slant) }
+}
+
+/** Whether a holder can print in pieces. */
+export const splits = (kind: RackKind, r: Rack) => kind === 'wrench' || kind === 'hand' ? r.hold !== 'blocks' : kind === 'cutter' ? r.hold === 'stand' : true
 
 /** Rows for more sizes, with the maker's numbers when the list is still that maker's set. */
 export function published(kind: RackKind, rack: Rack, sets: ToolSet[], sizes: string[]): Row[] {

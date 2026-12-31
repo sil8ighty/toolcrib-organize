@@ -8,7 +8,8 @@ import { begin, startOf, StartPick, type Start } from './looks.tsx'
 import { BinInside, BinOutside, RackOutside } from './panels.tsx'
 import { download, Line, Name, Sheet, type Job, type Mode } from './shared.tsx'
 import { SizeTable } from './SizeTable.tsx'
-import { add, alter, bare, blocks, called, count, cutters, design, fillUp, fmt, lifted, made, newShelf, openShelf, plainRim, shelves, stretched, taller, type Built, type DesignKind } from './state.ts'
+import { ThingTable } from './ThingTable.tsx'
+import { add, alter, bare, blocks, byName, called, count, cutters, design, fillUp, fmt, lifted, made, newShelf, openShelf, plainRim, printing, shelves, splits, stretched, taller, type Built, type DesignKind } from './state.ts'
 import { ALONE, type Ghost, type Sides } from './viewport.ts'
 
 /** One bin or tool organizer, on its own or being changed inside a drawer. */
@@ -36,6 +37,8 @@ export function DesignMode({ core, p, set, view, read, show, menu, setMenu, mess
   const empty = d.kind !== 'bin' && !d.sizes.length
   useEffect(() => {
     if (view && empty) { view.show([], [1, 1, 1]); drawn.current = ''; return }
+    // Nothing of this kind was ever drawn, so don't leave the last kind up.
+    if (view && !out && !preview) { view.show([], [1, 1, 1]); drawn.current = ''; return }
     if (!view || !preview) return
     view.show(solids ? [...solids, ...preview.shown.filter(s => s.role === 'tool')] : preview.shown, preview.out.size)
     const at = kind + (p.editing ?? '')
@@ -95,6 +98,8 @@ export function DesignMode({ core, p, set, view, read, show, menu, setMenu, mess
     view.onLift = (dz, done) => d.kind === 'bin' ? pulled(lifted(core, d, dz, bite), [false, false, false, false], done) : []
   })
   const flat = kind === 'bin' && (d as unknown as Bin).lid === 'flat'
+  // Long tools fit any printer when they lie across blocks.
+  const inBlocks = useMemo(() => { const next = d.kind === 'hand' && d.hold !== 'blocks' ? { ...d, hold: 'blocks' as const } : null; return next && typeof made(core, next) !== 'string' ? next : null }, [core, d]) // eslint-disable-line
   const big = useMemo(() => preview ? tooBig(preview.shown, p.printer, flat, v => `${show(v)} ${p.unit}`) : [], [preview, p.printer, p.unit, flat]) // eslint-disable-line
 
   const exportAs = async (k: '3mf' | 'step' | 'stl') => {
@@ -160,16 +165,17 @@ export function DesignMode({ core, p, set, view, read, show, menu, setMenu, mess
         <select aria-label="Which drawer to add it to" value={to ? target : ''} onChange={e => setTarget(e.target.value)}>{drawers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}<option value="">New drawer</option></select></>}</div>}
 
     <aside className="card left" aria-label={rack ? 'Tools' : 'Inside the bin'}>
-      <h2>{rack ? rack.kind === 'collet' && rack.series ? `${rack.series} collets` : { socket: 'Sockets', wrench: 'Wrenches', collet: 'Collets', cutter: cutters[rack.cutter] }[rack.kind] : 'Bin'}{rack && <span className="num">{count(rack)}</span>}</h2>
-      <div className="scroll">{rack
-        ? <SizeTable key={kind + p.editing} kind={rack.kind} rack={rack} rows={rows} flagged={flagged} unit={p.unit} sets={sets} read={read} focus={focus} setFocus={setFocus}
+      <h2>{rack ? rack.kind === 'collet' && rack.series ? `${rack.series} collets` : { socket: 'Sockets', wrench: 'Wrenches', collet: 'Collets', cutter: cutters[rack.cutter], hand: 'Hand tools', slant: 'Slanted rack' }[rack.kind] : 'Bin'}{rack && <span className="num">{count(rack)}</span>}</h2>
+      <div className="scroll">{rack && byName(rack.kind)
+        ? <ThingTable key={kind + p.editing} kind={rack.kind} rack={rack} rows={rows} flagged={flagged} read={read} unit={p.unit} focus={focus} setFocus={setFocus} set={setRack} />
+        : rack ? <SizeTable key={kind + p.editing} kind={rack.kind} rack={rack} rows={rows} flagged={flagged} unit={p.unit} sets={sets} read={read} focus={focus} setFocus={setFocus}
             expand={(t, s) => core.sizes(t, s)} nominal={(s, u) => core.nominal(s, u)} set={setRack} fill={(next, i) => fillUp(core, rack, { ...next, kind: rack.kind }, i)} />
         : bin && <><StartPick sized={!!editing} value={startOf(bin)} set={turnInto} /><BinInside value={bin} set={setBin} {...L} /></>}</div>
     </aside>
 
     <aside className="card right" aria-label="Settings">
       <h2>{rack ? 'Organizer' : 'Outside the bin'}</h2>
-      <div className="scroll">{editing && <div className="sec"><Name p={p} i={editing} set={set} />{bin && <p className="mut sm">Changes here affect only this bin.</p>}</div>}{rack ? <RackOutside key={kind + p.editing} kind={rack.kind} value={rack} set={setRack} {...L} /> : bin && <BinOutside whole={!!editing} value={bin} set={setBin} {...L} />}</div>
+      <div className="scroll">{editing && <div className="sec"><Name p={p} i={editing} set={set} />{bin && <p className="mut sm">Changes here affect only this bin.</p>}</div>}{rack ? <RackOutside key={kind + p.editing} printer={p.printer} kind={rack.kind} value={rack} set={setRack} {...L} /> : bin && <BinOutside whole={!!editing} value={bin} set={setBin} {...L} />}</div>
       <section className="checks" aria-label="Checks" aria-live="polite">
         {message && <Line n="warn" t={message} />}
         {full && !editing && <button type="button" className="btn" onClick={() => send('')}>Put it in a new drawer</button>}
@@ -179,6 +185,8 @@ export function DesignMode({ core, p, set, view, read, show, menu, setMenu, mess
           ? <Line n="warn" t={`These don’t fit their place: ${[...new Set(preview.clash.map(c => rows[c.row]?.size))].join(', ')}`} />
           : <Line n="ok" t={`All ${tools} tools fit without touching`} />)}
         {out && fresh && (big.length ? big.map(t => <Line key={t} n="warn" t={t} />) : <Line n="ok" t="Fits your printer" />)}
+        {fresh && big.length > 0 && rack && out && out.size[1] > Math.max(p.printer[0], p.printer[1]) && inBlocks && <button type="button" className="btn p" onClick={() => setRack(inBlocks)}>Use linked blocks instead</button>}
+        {fresh && big.length > 0 && rack && out && out.size[1] <= Math.max(p.printer[0], p.printer[1]) && splits(rack.kind, rack) && !(rack.split && rack.bed[0] === p.printer[0] && rack.bed[1] === p.printer[1]) && <button type="button" className="btn p" onClick={() => setRack({ ...rack, split: true, bed: [p.printer[0], p.printer[1]] })}>Split it to fit your printer</button>}
         {out?.notes.map(n => <Line key={n.text} n={n.level} t={n.text} />)}
       </section>
     </aside>
@@ -190,6 +198,6 @@ export function DesignMode({ core, p, set, view, read, show, menu, setMenu, mess
     </footer>
 
     {menu && <Sheet options={[['3mf', '3MF', 'For 3D printing, with colors'], ['step', 'STEP', 'Solid model for CAD'], ['stl', 'STL', 'For any slicer']]} ready={!!out && fresh && !error} run={k => void exportAs(k)} job={job}
-      close={() => setMenu(false)} printer={p.printer} setPrinter={(printer, t) => set({ ...p, printer }, t)} {...L} />}
+      close={() => setMenu(false)} printer={p.printer} setPrinter={(printer, t) => set(printing(p, printer), t)} {...L} />}
   </>
 }

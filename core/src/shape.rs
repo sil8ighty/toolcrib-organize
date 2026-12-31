@@ -65,7 +65,9 @@ impl Shape {
         let most = match kind {
             "triangle" => 0.12,
             "octagon" => 0.2,
-            "hexagon" | "half" => 0.24,
+            // Any rounder and the front of the deepest hexagon has no length left.
+            "hexagon" => 0.23,
+            "half" => 0.24,
             _ => 0.499,
         } * w.min(d);
         let r = if kind == "round" { r } else { r.clamp(0.6, most.max(0.6)) };
@@ -370,6 +372,131 @@ impl Face {
     }
 }
 
+/// The whole way round an outline as one distance, anticlockwise. Distances
+/// past the end carry on into the next lap.
+pub struct Path {
+    bits: Vec<Bit>,
+    pub long: f64,
+}
+
+/// A straight piece when `r` is 0, or else an arc.
+struct Bit {
+    u: f64,
+    long: f64,
+    from: P2,
+    c: P2,
+    r: f64,
+    /// Which way the outside faces at its start.
+    a: f64,
+}
+
+impl Bit {
+    /// The outside here, and the way it faces.
+    fn at(&self, t: f64) -> (P2, f64) {
+        if self.r > 0.0 {
+            let a = self.a + t / self.r;
+            (at(self.c, self.r, a), a)
+        } else {
+            ([self.from[0] - t * self.a.sin(), self.from[1] + t * self.a.cos()], self.a)
+        }
+    }
+}
+
+impl Path {
+    pub fn new(s: &Shape) -> Path {
+        let all = s.corners(0.0);
+        let (mut bits, mut u, mut a) = (vec![], 0.0, all[0].a[0]);
+        for (i, c) in all.iter().enumerate() {
+            let turn = c.a[1] - c.a[0];
+            bits.push(Bit { u, long: c.r * turn, from: at(c.c, c.r, c.a[0]), c: c.c, r: c.r, a });
+            (u, a) = (u + c.r * turn, a + turn);
+            let next = &all[(i + 1) % all.len()];
+            let (p, q) = (at(c.c, c.r, c.a[1]), at(next.c, next.r, next.a[0]));
+            let long = (q[0] - p[0]).hypot(q[1] - p[1]);
+            if long > 1e-6 {
+                bits.push(Bit { u, long, from: p, c: p, r: 0.0, a });
+                u += long;
+            }
+        }
+        Path { bits, long: u }
+    }
+    /// The outside at this distance, and the way it faces. A lap adds a full turn.
+    pub fn at(&self, u: f64) -> (P2, f64) {
+        let lap = (u / self.long).floor();
+        let v = u - lap * self.long;
+        let b = self.bits.iter().rev().find(|b| b.u <= v).unwrap_or(&self.bits[0]);
+        let (p, a) = b.at(v - b.u);
+        (p, a + lap * 2.0 * PI)
+    }
+    /// The same, but this far out from the outside.
+    pub fn off(&self, u: f64, out: f64) -> P2 {
+        let (p, a) = self.at(u);
+        at(p, out, a)
+    }
+    /// How far along the outside comes nearest to a point.
+    pub fn find(&self, p: P2) -> f64 {
+        let far = |u: f64| { let q = self.at(u).0; (q[0] - p[0]).hypot(q[1] - p[1]) };
+        let near = |b: &Bit| {
+            let t = if b.r > 0.0 {
+                ((p[1] - b.c[1]).atan2(p[0] - b.c[0]) - b.a).rem_euclid(2.0 * PI) * b.r
+            } else {
+                (p[1] - b.from[1]) * b.a.cos() - (p[0] - b.from[0]) * b.a.sin()
+            };
+            // Past the end of an arc may be just before its start.
+            let t = if t > b.long && far(b.u) < far(b.u + b.long) { 0.0 } else { t };
+            b.u + t.clamp(0.0, b.long)
+        };
+        self.bits.iter().map(near).min_by(|a, b| far(*a).total_cmp(&far(*b))).unwrap_or(0.0)
+    }
+    /// Straight stretches at least this long.
+    pub fn flats(&self, least: f64) -> Vec<[f64; 2]> {
+        self.bits.iter().filter(|b| b.r == 0.0 && b.long >= least).map(|b| [b.u, b.u + b.long]).collect()
+    }
+    /// Radius of the tightest corner.
+    pub fn tight(&self) -> f64 {
+        self.bits.iter().filter(|b| b.r > 0.0).map(|b| b.r).fold(f64::MAX, f64::min)
+    }
+    /// Places between two distances where a straight piece meets a curve, or two curves meet.
+    fn joints(&self, u0: f64, u1: f64) -> Vec<f64> {
+        let laps = (u0 / self.long).floor() as i64..=(u1 / self.long).floor() as i64;
+        laps.flat_map(|k| self.bits.iter().map(move |b| b.u + k as f64 * self.long)).filter(|u| *u > u0 + 1e-6 && *u < u1 - 1e-6).collect()
+    }
+    /// Stretches where this holds, to a quarter of a millimeter. One may run past the end.
+    pub fn runs(&self, holds: impl Fn(P2) -> bool) -> Vec<[f64; 2]> {
+        let n = (self.long * 4.0).ceil() as usize;
+        let yes: Vec<bool> = (0..n).map(|i| holds(self.at(self.long * i as f64 / n as f64).0)).collect();
+        let Some(first) = yes.iter().position(|y| !y) else { return vec![[0.0, self.long]] };
+        let (mut out, mut since) = (vec![], None);
+        for i in first..=first + n {
+            match (since, yes[i % n]) {
+                (None, true) => since = Some(i),
+                (Some(a), false) => {
+                    out.push([a, i - 1].map(|i: usize| self.long * i as f64 / n as f64));
+                    since = None;
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+    /// A strip along the outside, from this far inside it to this far out.
+    pub fn band(&self, u0: f64, u1: f64, inside: f64, outside: f64) -> Loop {
+        let mut stops = vec![u0];
+        stops.extend(self.joints(u0, u1));
+        stops.push(u1);
+        let walk = |a: f64, b: f64, out: f64| {
+            let (m, end) = ((a + b) / 2.0, self.off(b, out));
+            // Straight when the middle faces the same way as the end.
+            if (self.at(m).1 - self.at((m + b) / 2.0).1).abs() < 1e-9 { Seg::Line(end) } else { Seg::Arc(self.off(m, out), end) }
+        };
+        let mut l = Loop { start: self.off(u0, -inside), segs: vec![Seg::Line(self.off(u0, outside))] };
+        l.segs.extend(stops.windows(2).map(|w| walk(w[0], w[1], outside)));
+        l.segs.push(Seg::Line(self.off(u1, -inside)));
+        l.segs.extend(stops.windows(2).rev().map(|w| walk(w[1], w[0], -inside)));
+        l
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -431,6 +558,20 @@ mod tests {
     }
 
     #[test]
+    fn the_roundest_corners_leave_every_side_some_length() {
+        for kind in ["hexagon", "octagon", "triangle", "half", "rect"] {
+            for (w, d) in [(80.0, 400.0), (400.0, 80.0), (100.0, 100.0), (90.0, 70.0)] {
+                let s = Shape::new(kind, w, d, 200.0);
+                let p = s.posts();
+                for (i, a) in p.iter().enumerate() {
+                    let (b, c) = (p[(i + 1) % p.len()], p[(i + 2) % p.len()]);
+                    assert!((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]) > 0.0, "{kind} {w} x {d} folds over at {i}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn neighbors_stand_close_and_never_touch() {
         for kind in ALL {
             for (w, d) in [(80.0, 80.0), (110.0, 70.0), (80.0, 69.3)] {
@@ -444,6 +585,26 @@ mod tests {
                     assert!(gap > 0.45 && (gap < 0.6 || corner), "{kind} {w} x {d} at {by:?}: {gap}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_path_goes_round_every_outline_without_a_jump() {
+        for kind in ALL {
+            let s = Shape::new(kind, 120.0, 80.0, 6.0);
+            let (p, o) = (Path::new(&s), points(&s, 0.0));
+            let step = p.long / 2000.0;
+            for i in 0..2000 {
+                let ((a, t), (b, v)) = (p.at(i as f64 * step), p.at((i + 1) as f64 * step));
+                let l = (b[0] - a[0]).hypot(b[1] - a[1]);
+                assert!(l > step * 0.99 && l < step * 1.001, "{kind}: a step of {l}, not {step}");
+                assert!(v >= t - 1e-9 && v - t < 0.1, "{kind} turns by {}", v - t);
+                assert!(off(p.off(i as f64 * step, 1.0), &o) > 0.98 && off(p.off(i as f64 * step, -1.0), &o) == 0.0, "{kind} faces the wrong way at {i}");
+                assert!((p.find(a) - i as f64 * step).abs() < 1e-6 || i == 0, "{kind} finds {} for {}", p.find(a), i as f64 * step);
+            }
+            assert!((p.at(p.long + 3.0).1 - p.at(3.0).1 - 2.0 * PI).abs() < 1e-9);
+            // One stretch across the front, also where that is where the path starts.
+            assert_eq!(p.runs(|q| q[1] < 0.0 && q[0].abs() < 15.0).len(), 1, "{kind}");
         }
     }
 }

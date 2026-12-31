@@ -163,7 +163,8 @@ export class SolidEngine {
     try {
       const root = doc.addShape(this.#k.makeCompound([]), { name: 'Drawer', assembly: true })
       for (const g of groups) for (const p of g.parts) {
-        const s = this.build(p.node), f = this.facts(s), name = plain(p.role === 'print' ? g.name : `${g.name} ${p.name}`), part = doc.addShape(s, { name })
+        const only = g.parts.filter(o => o.role === 'print').length === 1
+        const s = this.build(p.node), f = this.facts(s), name = plain(p.role === 'print' && only ? g.name : `${g.name} ${p.name}`), part = doc.addShape(s, { name })
         // Loose copies, such as dividers, sit beside the first one.
         const at = g.at.flatMap(m => [[0, 0, 0], ...p.copies].map(([x, y, z]) => [0, 4, 8].flatMap(r => [m[r], m[r + 1], m[r + 2], m[r] * x + m[r + 1] * y + m[r + 2] * z + m[r + 3]])))
         at.forEach((matrix, i) => doc.addReference(root, part, { matrix, name: at.length > 1 ? `${name} ${i + 1}` : name }))

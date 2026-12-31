@@ -1,11 +1,13 @@
-//! Boxes that close: a screw-top canister, a tip-out bin and a hinged case.
+//! Boxes that close: a screw-top canister, a tip-out bin, a hinged case and a
+//! unit of drawers.
 //! Every part is built where it sits when the box is closed.
 
+use crate::bin::{Base, LIP, R_OUT, lip_cut};
 use crate::bounds;
 use crate::recipe::*;
-use crate::shape::{Face, Shape};
+use crate::shape::{Face, Path, Shape};
 use crate::text;
-use crate::texture::{Keep, Patch, Texture, left};
+use crate::texture::{Keep, Patch, Texture, Wrap, left, wrap};
 use crate::units::both;
 use serde::{Deserialize, Serialize};
 use std::f64::consts::{PI, SQRT_2};
@@ -22,11 +24,12 @@ const SIDE: [f64; 9] = [0.0, 0.0, -1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0];
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Boxed {
-    /// "canister", "tipout" or "case"
+    /// "canister", "tipout", "case" or "chest"
     pub shape: String,
     pub canister: Canister,
     pub tipout: TipOut,
     pub case: Case,
+    pub chest: Chest,
 }
 
 impl Default for Boxed {
@@ -36,6 +39,7 @@ impl Default for Boxed {
             canister: Canister::default(),
             tipout: TipOut::default(),
             case: Case::default(),
+            chest: Chest::default(),
         }
     }
 }
@@ -67,6 +71,7 @@ impl Boxed {
         let (parts, notes, nest) = match self.shape.as_str() {
             "tipout" => self.tipout.build()?,
             "case" => self.case.build()?,
+            "chest" => self.chest.build()?,
             _ => self.canister.build()?,
         };
         let [lo, hi] = parts.iter().fold(bounds::EMPTY, |b, p| bounds::join(b, bounds::of(&p.node)));
@@ -180,6 +185,8 @@ pub struct Canister {
     pub texture: Texture,
     /// Goes on around the lid when the lid has no grip grooves.
     pub lid_texture: bool,
+    /// A texture of its own for the side of the lid.
+    pub lid_look: Option<Texture>,
     pub font: String,
     pub text: String,
     pub text_size: f64,
@@ -205,6 +212,7 @@ impl Default for Canister {
             grip: true,
             texture: Texture { size: 10.0, ..Texture::default() },
             lid_texture: true,
+            lid_look: None,
             font: "plex".into(),
             text: String::new(),
             text_size: 9.0,
@@ -336,8 +344,17 @@ impl Canister {
             let q = r + g - 0.9;
             let at = (0..n as usize).map(|i| 2.0 * PI * i as f64 / n).map(|a| [q * a.cos(), q * a.sin(), 0.0]).collect();
             tools.push(Node::At { item: Box::new(cyl(0.0, 0.0, zs - 1.0, g, lid + 2.0)), at });
-        } else if self.lid_texture && lid > 10.0 {
-            tools.extend(dress(&faces, [zs + 2.5, h - 3.0], wall.max(2.0) - 0.2, &self.texture, None, &mut vec![]));
+        } else if let Some(look) = self.lid_look.as_ref().or(self.lid_texture.then_some(&self.texture)).filter(|t| t.on()) {
+            let mut said = vec![];
+            if lid > 10.0 {
+                tools.extend(dress(&faces, [zs + 2.5, h - 3.0], wall.max(2.0) - 0.2, look, None, &mut said));
+            } else {
+                notes.push(info("The lid is too low for a texture."));
+            }
+            // The same texture has said what there is to say on the body.
+            if self.lid_look.is_some() {
+                notes.extend(said.into_iter().map(|n| Note { text: n.text.replacen("The texture", "The texture on the lid", 1), ..n }));
+            }
         }
         if let Some(t) = letters(&self.font, &self.text, self.text_size, 1.5 * r, 0.9 * r, &mut notes) {
             tools.push(t.solid(0.0, 0.0, h - CUT, CUT + 1.0));
@@ -608,6 +625,7 @@ impl TipOut {
                 area: left(area, [0.0, from + 1.5], [w, from + 1.5], 0.0),
                 rim: Some(shape.outline(rim).moved(by)),
                 keep: vec![Keep::new(&below, [w / 2.0, from + 1.5 - 20.0]), Keep::new(&ring, [w / 2.0, to - down + r])],
+                meet: None,
             });
             room = if b - a < 5.0 || x < 5.0 { vec![] } else { vec![[-x, a], [x, a], [x, b], [-x, b]] };
         }
@@ -756,6 +774,8 @@ pub struct Case {
     /// How hard the latch snaps, as the height of its step.
     pub snap: f64,
     pub texture: Texture,
+    /// A texture of its own for the lid, or none to go on with the same one.
+    pub lid_look: Option<Texture>,
     pub font: String,
     pub text: String,
     pub text_size: f64,
@@ -780,6 +800,7 @@ impl Default for Case {
             screw: 30.0,
             snap: 0.3,
             texture: Texture::default(),
+            lid_look: None,
             font: "plex".into(),
             text: String::new(),
             text_size: 12.0,
@@ -803,67 +824,21 @@ const STEP: f64 = 2.0;
 /// How far a curved wall may fall away behind a hinge or latch.
 const SAG: f64 = 4.0;
 
-/// Sides of a case, without the stretches in front and back between these limits.
-fn open_sides(s: &Shape, clear: &[[f64; 2]]) -> Vec<Face> {
-    let mut out = vec![];
-    for f in s.faces() {
-        let n = f.looks();
-        if n[1].abs() < 0.99 {
-            // A slanted side stops short of the hardware near its ends.
-            let Face::Flat { from, to } = f else {
-                out.push(f);
-                continue;
-            };
-            let long = f.long();
-            let free = |u: f64| {
-                let p = [0, 1].map(|k| from[k] + (to[k] - from[k]) * u / long);
-                p[1].abs() < s.d / 2.0 - 14.0 || clear.iter().all(|c| p[0] < c[0] || p[0] > c[1])
-            };
-            let n = long.ceil() as usize * 2;
-            let mut since = None;
-            for i in 0..=n + 1 {
-                let u = long * i.min(n) as f64 / n as f64;
-                match (since, i <= n && free(u)) {
-                    (None, true) => since = Some(u),
-                    (Some(a), false) => {
-                        // The last free place, a step back, unless this is the end.
-                        let b = if i > n { long } else { u - long / n as f64 };
-                        if b - a > 8.0 {
-                            out.push(f.between(a, b));
-                        }
-                        since = None;
-                    }
-                    _ => {}
-                }
-            }
-            continue;
+/// Plain edge between a bevel and the texture.
+const EDGE: f64 = 0.8;
+
+/// The widest stretch of the flat front that is clear of these limits across.
+fn beside(front: P2, clear: &[P2]) -> Option<P2> {
+    let mut stops = clear.to_vec();
+    stops.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    let (mut from, mut best) = (front[0], [0.0; 2]);
+    for c in stops.iter().chain([&[front[1]; 2]]) {
+        if c[0].min(front[1]) - from > best[1] - best[0] {
+            best = [from, c[0].min(front[1])];
         }
-        match f {
-            Face::Flat { from, to } => {
-                // Walked left to right in front, and right to left at the back.
-                let sign = if to[0] > from[0] { 1.0 } else { -1.0 };
-                let mut stops: Vec<[f64; 2]> = clear.iter().map(|c| { let (a, b) = ((c[0] - from[0]) * sign, (c[1] - from[0]) * sign); [a.min(b), a.max(b)] }).collect();
-                stops.sort_by(|a, b| a[0].total_cmp(&b[0]));
-                let mut u = 0.0;
-                for c in stops.iter().chain([&[f.long(), f.long()]]) {
-                    if c[0] - u > 8.0 {
-                        out.push(f.between(u, c[0]));
-                    }
-                    u = c[1].max(u);
-                }
-            }
-            // All the way round: keep what is well to the sides.
-            Face::Round { c, r, a } if a[1] - a[0] > 6.0 => {
-                let x = clear.iter().flat_map(|c| c.map(f64::abs)).fold(0.0, f64::max);
-                let half = ((x / r).min(0.98)).acos() - 6.0 / r;
-                if half * r > 8.0 {
-                    out.extend([0.0, PI].map(|m| Face::Round { c, r, a: [m - half, m + half] }));
-                }
-            }
-            Face::Round { .. } => {}
-        }
+        from = c[1].max(from);
     }
-    out
+    (best[1] - best[0] > 8.0).then_some(best)
 }
 
 impl Case {
@@ -983,43 +958,54 @@ impl Case {
             walls.push(bar(-iw / 2.0 - 0.5, y - inner / 2.0, floor - 0.5, iw / 2.0 + 0.5, y + inner / 2.0, split - 0.3));
         }
         tools.insert(0, hollow);
-        // Hinges and latches keep a plain wall around them.
-        let clear: Vec<[f64; 2]> = at.iter().map(|x| [x - long / 2.0 - 2.0, x + long / 2.0 + 2.0]).collect();
-        let faces = open_sides(&shape, &clear);
-        let words = |notes: &mut Vec<Note>| -> (Vec<Node>, Option<(usize, P2, P2)>) {
-            if self.side.trim().is_empty() {
-                return (vec![], None);
+        // Hinges and latches keep a plain wall around them, and the texture runs
+        // on above and below. The webs under the eyes reach furthest down.
+        let path = Path::new(&shape);
+        let clear: Vec<P2> = at.iter().map(|x| [x + x0 - 2.0, x + x1 + 2.0]).collect();
+        let sides = [e + EDGE, h - e - EDGE];
+        let web = OUT + EYE * SQRT_2 + 1.5;
+        let mut keep: Vec<[P2; 2]> = vec![];
+        for c in &clear {
+            for (sign, lo, hi) in [(-1.0, latch[1] - web, split + HOLD + 1.0_f64.max(0.3 + snap) + 1.5), (1.0, split - web, split + web)] {
+                // Not worth a strip that is only a few pieces high.
+                let lo = if lo - sides[0] < 6.0 { sides[0] - 4.0 } else { lo };
+                let hi = if sides[1] - hi < 6.0 { sides[1] + 4.0 } else { hi };
+                let by = path.runs(|p| p[1] * sign > (d / 2.0 - SAG - 4.0).max(0.0) && p[0] > c[0] && p[0] < c[1]);
+                keep.extend(by.into_iter().map(|u| [u, [lo, hi]]));
             }
+        }
+        if !self.side.trim().is_empty() {
             // The widest place in front, between or beside the latches.
-            let best = (0..faces.len()).filter(|&i| faces[i].looks()[1] < -0.99).max_by(|&a, &b| faces[a].long().total_cmp(&faces[b].long()));
             let z = [e + 1.5, split - 2.5];
-            let got = best.and_then(|i| Some((i, letters(&self.font, &self.side, self.side_size, faces[i].long() - 4.0, z[1] - z[0], notes)?)));
-            match got {
-                Some((i, l)) => {
-                    let mid = [faces[i].long() / 2.0, (z[0] + z[1]) / 2.0];
-                    (faces[i].engrave(&l, mid[0], mid[1], CUT), Some((i, mid, [l.width, l.tall])))
-                }
-                None => {
-                    if best.is_none() {
-                        notes.push(warn("There is no room beside the latch for text on the front."));
+            let front = path.flats(1.0).into_iter().map(|f| f.map(|u| path.at(u).0)).find(|f| f[1][0] > f[0][0] && (f[0][1] + d / 2.0).abs() < 0.01 && (f[1][1] + d / 2.0).abs() < 0.01);
+            match front.and_then(|f| beside([f[0][0], f[1][0]], &clear)) {
+                Some([a, b]) => {
+                    if let Some(l) = letters(&self.font, &self.side, self.side_size, b - a - 4.0, z[1] - z[0], &mut notes) {
+                        let (x, y) = ((a + b) / 2.0, (z[0] + z[1]) / 2.0);
+                        tools.extend(Face::Flat { from: [a, -d / 2.0], to: [b, -d / 2.0] }.engrave(&l, x - a, y, CUT));
+                        // Plain around the letters, and on to a latch or edge that is close.
+                        let (wide, tall) = (l.width / 2.0 + 2.5, l.tall / 2.0 + 2.5);
+                        let near = |v: f64, end: f64, on: f64| if (v - end).abs() < 6.0 { on } else { v };
+                        let x = [near(x - wide, a, a - 0.5), near(x + wide, b, b + 0.5)].map(|x| path.find([x, -d / 2.0]));
+                        keep.push([x, [near(y - tall, sides[0], sides[0] - 4.0), near(y + tall, split, split)]]);
                     }
-                    (vec![], None)
                 }
+                None => notes.push(warn("There is no room beside the latch for text on the front.")),
             }
+        }
+        // The top, with a plain plate around its text.
+        let (tw, th) = if plain { (w - 2.0 * r.max(6.0), 0.6 * d) } else { (2.0 * (shape.half(-0.15 * d, 0.0).min(shape.half(0.15 * d, 0.0)) - 6.0), 0.3 * d) };
+        let title = letters(&self.font, &self.text, self.text_size, tw, th, &mut notes);
+        let over = Patch { rim: Some(shape.outline(e + EDGE)), ..Patch::new(Face::Flat { from: [0.0; 2], to: [1.0, 0.0] }, shape.hull(e + EDGE)) };
+        let over = match &title {
+            Some(l) => over.around([0.0; 2], [l.width, l.tall]),
+            None => Some(over),
         };
-        let (cuts, written) = words(&mut notes);
-        tools.extend(cuts);
-        let patches = |z: [f64; 2], text: Option<(usize, P2, P2)>| {
-            let all = faces.iter().enumerate().filter_map(|(i, f)| {
-                let p = Patch::whole(*f, 1.5, z[0], z[1]);
-                match text {
-                    Some((k, at, size)) if k == i => p.around(at, size),
-                    _ => Some(p),
-                }
-            });
-            all.collect::<Vec<_>>()
-        };
-        tools.extend(self.texture.cut(&patches([e + 1.5, split - 2.0], written), t, &mut notes));
+        // The step around the rim leaves the lid only this thick there.
+        let thin = (half - 0.1).min(floor);
+        let looks = [&self.texture, self.lid_look.as_ref().unwrap_or(&self.texture)];
+        let [round, above] = wrap(looks, &Wrap { path: &path, shape: &shape, z: sides, split, keep }, over, h, [t, thin], &mut notes);
+        tools.extend(round);
         let mut whole = vec![cut(fuse(body), tools)];
         if plain || walls.is_empty() {
             whole.extend(walls);
@@ -1055,9 +1041,8 @@ impl Case {
             cap.push(prism(Axis::X, x + mid[0], mid[1] - mid[0], l));
             tools.extend(shaft(x, hinge[0], hinge[1]).into_iter().take(1));
         }
-        tools.extend(self.texture.cut(&patches([split + STEP + 1.5, h - e - 1.5], None), t, &mut vec![]));
-        let (tw, th) = if plain { (w - 2.0 * r.max(6.0), 0.6 * d) } else { (2.0 * (shape.half(-0.15 * d, 0.0).min(shape.half(0.15 * d, 0.0)) - 6.0), 0.3 * d) };
-        if let Some(l) = letters(&self.font, &self.text, self.text_size, tw, th, &mut notes) {
+        tools.extend(above);
+        if let Some(l) = title {
             tools.push(l.solid(0.0, 0.0, h - CUT, CUT + 1.0));
         }
         let lid_node = cut(fuse(cap), tools);
@@ -1134,6 +1119,161 @@ impl Case {
     }
 }
 
+// ---------------------------------------------------------------- drawer unit
+
+/// Drawers in a housing the size of a bin. A bin or tray stacks on top.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Chest {
+    /// Size in cells.
+    pub nx: f64,
+    pub ny: f64,
+    pub drawers: usize,
+    /// Height of one drawer.
+    pub tall: f64,
+    pub wall: f64,
+    /// Compartments in each drawer.
+    pub cols: usize,
+    pub rows: usize,
+    /// Feet for a baseplate, and holes for magnets in them.
+    pub feet: bool,
+    pub magnets: bool,
+    /// A lip on top that holds a bin.
+    pub lip: bool,
+    /// On the sides and back.
+    pub texture: Texture,
+    pub font: String,
+    /// What is written on each drawer, from the top.
+    pub labels: Vec<String>,
+    pub text_size: f64,
+}
+
+impl Default for Chest {
+    fn default() -> Self {
+        Chest {
+            nx: 3.0,
+            ny: 3.0,
+            drawers: 2,
+            tall: 28.0,
+            wall: 2.0,
+            cols: 2,
+            rows: 1,
+            feet: true,
+            magnets: false,
+            lip: true,
+            texture: Texture::default(),
+            font: "plex".into(),
+            labels: vec![],
+            text_size: 8.0,
+        }
+    }
+}
+
+/// How far the pulls stand out, and their height.
+const PULL: P2 = [10.0, 7.0];
+
+impl Chest {
+    fn build(&self) -> Result<Done, String> {
+        finite(&[self.nx, self.ny, self.tall, self.wall, self.text_size])?;
+        let mut notes = vec![];
+        let base = Base { kind: if self.feet { "grid" } else { "flat" }.into(), magnets: self.magnets, ..Base::default() };
+        let cells = |v: f64| v.round().clamp(1.0, 9.0);
+        let (nx, ny) = (cells(self.nx), cells(self.ny));
+        let (w, d) = (nx * base.pitch - base.clearance, ny * base.pitch - base.clearance);
+        let n = self.drawers.clamp(1, 10);
+        let (tall, t) = (self.tall.clamp(12.0, 150.0), self.wall.clamp(1.6, 5.0));
+        // Shelf between drawers, air over each one and beside it.
+        let (shelf, over, beside) = (2.0, 0.6, 0.4);
+        let step = tall + over + shelf;
+        let (z0, front) = (base.z0(), -d / 2.0);
+        let h = z0 + shelf + n as f64 * step;
+        let (rim, r) = if self.lip { (LIP, R_OUT) } else { (0.0, R_OUT) };
+        if h + rim > 500.0 {
+            return Err("The drawer unit is over 500 mm (19.685 in) tall. Use fewer or lower drawers.".into());
+        }
+        let iw = w - 2.0 * t;
+        let (mut solids, mut cuts) = base.build(nx, ny, &mut notes);
+        solids.push(slab(0.0, 0.0, w, d, r, z0, h + rim - z0));
+        if self.lip {
+            cuts.push(lip_cut(w, d, h));
+        }
+        let floor = |k: usize| z0 + shelf + (n - 1 - k) as f64 * step;
+        cuts.extend((0..n).map(|k| bar(-iw / 2.0, front - 1.0, floor(k), iw / 2.0, d / 2.0 - t, floor(k) + tall + over)));
+        let faces: Vec<Face> = Shape::new("rect", w, d, r).faces().into_iter().filter(|f| f.looks()[1] > -0.5).collect();
+        cuts.extend(dress(&faces, [z0 + 2.0, h - 2.0], t, &self.texture, None, &mut notes));
+        let mut parts = vec![part("Housing", "print", cut(fuse(solids), cuts), None, None)];
+
+        let (dw, dl) = (iw - 2.0 * beside, d - t - 0.5);
+        let (side, face, under) = (1.6, 2.4, 1.2);
+        let (across, deep) = (dw - 2.0 * side, dl - face - side);
+        let (cols, rows) = (self.cols.clamp(1, 12), self.rows.clamp(1, 12));
+        let cell = |all: f64, n: usize| (all - 1.2 * (n - 1) as f64) / n as f64;
+        let (cw, cd) = (cell(across, cols), cell(deep, rows));
+        if cw < 8.0 || cd < 8.0 {
+            return Err("Compartments are under 8 mm (0.315 in) wide. Use fewer.".into());
+        }
+        let pull = (dw * 0.45).clamp(20.0f64.min(dw), 80.0);
+        for k in 0..n {
+            let z = floor(k);
+            let mut all = vec![slab(0.0, front + dl / 2.0, dw, dl, 1.0, z, tall)];
+            all.push(prism(
+                Axis::X,
+                -pull / 2.0,
+                pull,
+                Loop::poly(&[
+                    [front + 0.5, z],
+                    [front - PULL[0], z],
+                    [front - PULL[0], z + PULL[1]],
+                    [front - PULL[0] + 2.0, z + PULL[1]],
+                    [front - PULL[0] + 2.0, z + 2.0],
+                    [front + 0.5, z + 2.0],
+                ]),
+            ));
+            let mut dents = vec![];
+            for i in 0..cols {
+                for j in 0..rows {
+                    dents.push(Node::Pocket {
+                        x: -across / 2.0 + cw / 2.0 + i as f64 * (cw + 1.2),
+                        y: front + face + cd / 2.0 + j as f64 * (cd + 1.2),
+                        z: z + under,
+                        w: cw,
+                        d: cd,
+                        h: tall,
+                        r: 2.5,
+                        rb: 1.5,
+                    });
+                }
+            }
+            let name = self.labels.get(k).map(|s| s.trim()).filter(|s| !s.is_empty());
+            if let Some(s) = name {
+                // Above the pull, where it can be read.
+                let (lo, hi) = (z + PULL[1] + 1.0, z + tall - 1.5);
+                if let Some(l) = letters(&self.font, s, self.text_size, dw - 8.0, hi - lo, &mut notes) {
+                    let f = Face::Flat { from: [-dw / 2.0, front], to: [dw / 2.0, front] };
+                    dents.extend(f.engrave(&l, dw / 2.0, (lo + hi) / 2.0, CUT));
+                }
+            }
+            let motion = Motion { at: [0.0; 3], axis: Axis::Y, turn: 0.0, rise: -dl * 0.8, span: [k as f64 / n as f64, (k + 1) as f64 / n as f64] };
+            parts.push(part(&name.map_or(format!("Drawer {}", k + 1), |s| format!("Drawer {}, {s}", k + 1)), "print", cut(fuse(all), dents), None, Some(motion)));
+        }
+        if self.lip {
+            notes.push(info(format!("Holds a {nx} × {ny} Gridfinity bin on top.")));
+        }
+        if iw > 60.0 {
+            notes.push(info(format!(
+                "The housing bridges {} over each drawer. {}",
+                both(iw),
+                if self.feet { "Turn on support inside it if your printer sags, or turn off the feet and print it on its back." } else { "Print it on its back to avoid that." }
+            )));
+        }
+        if !self.feet {
+            parts[0].bed = Some(BACK);
+        }
+        notes.push(info(format!("The pulls stand out {} in front.", both(PULL[0]))));
+        Ok((parts, notes, vec![]))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1167,5 +1307,13 @@ mod tests {
         assert_eq!(all(&case(160.0)).parts[2].count, 2);
         assert_eq!(all(&case(60.0)).parts[2].count, 1);
         assert!(case(30.0).build().is_err());
+    }
+
+    #[test]
+    fn a_drawer_unit_is_whole_cells_and_has_its_drawers() {
+        let c = Chest { drawers: 3, ..Chest::default() };
+        let m = all(&Boxed { shape: "chest".into(), chest: c, ..Boxed::default() });
+        assert_eq!(m.parts.len(), 4);
+        assert!((m.size[0] - 125.5).abs() < 0.01 && (m.size[1] - 125.5 - PULL[0]).abs() < 0.01);
     }
 }

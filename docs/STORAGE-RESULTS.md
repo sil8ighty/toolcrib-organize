@@ -18,12 +18,16 @@ styling from them is in this app.** The shapes below are our own geometry for th
 | Boxes tab | Screw-top canister, tip-out bin, hinged case, with a slider that opens each one |
 | Shapes | Round, hexagon, octagon, rectangle, oval, half hexagon and triangle. A tip-out bin is shaped as seen from the front |
 | Neighbors | Shows how several of the same box stand together, half a millimeter apart |
-| Textures | Ribs, bands, diamond, hexagon, bricks, tread and studs on bins and boxes |
+| Textures | Ribs, bands, diagonal, diamond, hexagon, triangle, square, bricks, parquet, basket, chevron, cubes, tread, pills and studs on bins and boxes |
 | Text | On all four sides and the lid of a bin, the lid and front of a canister or case, and the front of a tip-out bin |
 | Fonts | Six to choose from, for bins, tool holders, boxes and foam |
 
 Textures are cut into the wall, so the outside size never changes and 0.7 mm of wall stays behind them. They fill
 a side or front in its own shape, with a plain edge around the outline, the finger notch and any text.
+
+On a hinged case one pattern goes all the way round, corners and back included, carries on from the base across the
+lid, and covers the top. It leaves a plain place only around each hinge, latch and text. Added December 31, 2026.
+The drawer unit, round cups and separate lid textures are in [HOLDERS-RESULTS.md](HOLDERS-RESULTS.md).
 
 ## Checks
 
@@ -47,6 +51,16 @@ Shapes, textures, text and fonts (`web/scripts/shapes.ts`, `web/scripts/glyphs.t
 | Bins | 130 built, 0 faults | 27 built, 0 faults |
 | Every keyboard character in six fonts | | 564 checked, 0 faults |
 
+Hinged case after the texture was made to go all the way round (`web/scripts/wrap.ts` checks the pattern itself):
+
+| Check | Result |
+|---|---|
+| No bare stretch on the way round, same pattern across the lid, top covered | 558 built, 0 faults |
+| Moving parts and neighbors, preview engine | 285 built, 0 faults |
+| Moving parts and neighbors, both engines | 26 built, 0 faults |
+
+These found that the deepest hexagon with the roundest corners had a front that folded over itself. Its corners now stop just short of that.
+
 The same runs found an older fault, now fixed: a case with large corners could get two latches that ran into each other.
 
 Random designs found another, also fixed: the exact engine could get a bin with lowered dividers and a plain rim wrong,
@@ -61,7 +75,9 @@ compartments are cut out first. `web/scripts/lowered.ts` checks bins like that: 
 - Hinges and latches stand out in front and back, so many cases only fit together side by side.
 - Only rectangular tip-out bins have rails that join them.
 - A very fine texture on a large part is made coarser, and a note says so. The exact engine takes up to
-  10 seconds for a texture on a round box.
+  11 seconds for a texture on a round box or a hinged case. The default case takes about 6.
+- On a hinged case the texture is at most as deep as the thin rim of the lid or its top allows: 0.7 mm with 3 mm walls.
+- The top of a lid prints against the bed, so its texture is bridged over. This has not been printed.
 
 - Nothing here has been printed. Thread gap (0.3 mm), latch snap (0.3 mm), hinge play and plate fit are
   starting values to confirm on a real printer. Each can be changed, except the hinge play.

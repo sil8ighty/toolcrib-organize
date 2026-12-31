@@ -5,6 +5,7 @@
 //! drawer. Every rail ends at one height with the numbers on top.
 
 use crate::recipe::*;
+use crate::split::Pieces;
 use crate::text;
 use crate::tools::Rack;
 use crate::units::both;
@@ -39,11 +40,9 @@ pub struct Line {
 }
 
 pub struct Lay {
-    pub lines: Vec<Line>,
-    pub w: f64,
-    pub d: f64,
-    pub nx: f64,
-    pub ny: f64,
+    pub all: Pieces,
+    /// The lines on each piece, measured from its middle.
+    pub lines: Vec<Vec<Line>>,
     /// Length of each rail along the wrenches.
     pub rail: f64,
     /// Top of the rails, and of the wrenches.
@@ -292,7 +291,7 @@ impl Rack {
     }
 
     /// Top of the rails, top of the wrenches, and each line's centre height.
-    fn heights(&self, lines: &[Vec<usize>], v: &dyn Fn(&str, usize) -> f64, plate: f64, on: &[bool], deg: f64) -> (f64, f64, Vec<f64>) {
+    pub(crate) fn heights(&self, lines: &[Vec<usize>], v: &dyn Fn(&str, usize) -> f64, plate: f64, on: &[bool], deg: f64) -> (f64, f64, Vec<f64>) {
         let (s, c) = deg.to_radians().sin_cos();
         // Half the height a leaned slab takes up.
         let half = |i: usize, w: f64, t: f64| if on[i] { (w * c + t * s) / 2.0 } else { w / 2.0 };
@@ -321,27 +320,17 @@ impl Rack {
         // Leaned wrenches lean away from the small ones, so each lifts out.
         let lean = if self.small_first { deg } else { -deg }.to_radians();
         let end = 4.0;
-        let mut out: Vec<Line> = vec![];
-        let (mut across, mut limits, mut spans) = (0f64, vec![], vec![]);
-        for (l, &z) in lines.iter().zip(&axis) {
-            // The rails hold the straight shank of the shortest wrench.
-            let &i = l.iter().min_by(|a, b| v("length", **a).total_cmp(&v("length", **b))).unwrap();
-            let far = v("length", i) / 2.0 - big(i) * 1.15 - rail / 2.0;
-            if far < rail / 2.0 + 0.5 {
-                return Err(if self.rail > 9.0 {
-                    "The rails are too long for the shortest wrench. Make them shorter.".into()
-                } else {
-                    "The shortest wrench has no straight shank left to rest on. Check its length and head width.".into()
-                });
-            }
+        let margin = Edge::parse(&self.edge, self.edge_size).most(1.2).size() + 2.0;
+        // Left and right walls of a slot at some height.
+        let walls = |s: &Seat, h: f64| {
+            let (m, w) = (s.x + (h - s.z) * s.a.tan(), s.slot / 2.0 / s.a.cos());
+            (m - w, m + w)
+        };
+        let floor = |s: &Seat| s.z - s.sill * s.a.cos() - s.slot / 2.0 * s.a.sin().abs();
+        let body = |s: &Seat| quad(s.x, s.z, thick(s.i), big(s.i), s.a);
+        // Seats some wrenches side by side, centred, and says how wide they are.
+        let place = |l: &[usize], z: f64| -> (Line, f64) {
             let mut seats: Vec<Seat> = vec![];
-            // Left and right walls of a slot at some height.
-            let walls = |s: &Seat, h: f64| {
-                let (m, w) = (s.x + (h - s.z) * s.a.tan(), s.slot / 2.0 / s.a.cos());
-                (m - w, m + w)
-            };
-            let floor = |s: &Seat| s.z - s.sill * s.a.cos() - s.slot / 2.0 * s.a.sin().abs();
-            let body = |s: &Seat| quad(s.x, s.z, thick(s.i), big(s.i), s.a);
             for (k, &i) in l.iter().enumerate() {
                 let a = if on[i] { lean } else { 0.0 };
                 let mut s = Seat {
@@ -376,53 +365,71 @@ impl Rack {
                 .iter()
                 .flat_map(body)
                 .fold((left, right), |r, p| (r.0.min(p[0] - 1.0), r.1.max(p[0] + 1.0)));
-            across = across.max(hi - lo);
-            spans.push(hi - lo);
             let mid = (lo + hi) / 2.0;
             seats.iter_mut().for_each(|s| {
                 s.x -= mid;
                 s.tag -= mid;
             });
+            let line = Line { seats, y: 0.0, out: 0.0, left: left - mid, right: right - mid };
+            (line, hi - lo)
+        };
+        // Front to back: how far out the rails stand, and what each line takes.
+        let (mut outs, mut limits) = (vec![], vec![]);
+        for l in &lines {
+            // The rails hold the straight shank of the shortest wrench.
+            let &i = l.iter().min_by(|a, b| v("length", **a).total_cmp(&v("length", **b))).unwrap();
+            let far = v("length", i) / 2.0 - big(i) * 1.15 - rail / 2.0;
+            if far < rail / 2.0 + 0.5 {
+                return Err(if self.rail > 9.0 {
+                    "The rails are too long for the shortest wrench. Make them shorter.".into()
+                } else {
+                    "The shortest wrench has no straight shank left to rest on. Check its length and head width.".into()
+                });
+            }
             let reach = l.iter().map(|i| v("length", *i)).fold(0.0, f64::max) / 2.0;
             limits.push((reach, far + rail / 2.0));
-            out.push(Line {
-                seats,
-                y: 0.0,
-                out: far,
-                left: left - mid,
-                right: right - mid,
-            });
+            outs.push(far);
         }
-
-        // Stack the lines front to back, clear of each other's wrench ends.
-        for k in 1..out.len() {
+        // Stack the lines, clear of each other's wrench ends.
+        let mut ys = vec![0.0];
+        for k in 1..lines.len() {
             let ((t0, b0), (t1, b1)) = (limits[k - 1], limits[k]);
-            out[k].y = out[k - 1].y + (t0 + t1 + 3.0).max(b0 + b1 + 4.0).max(t0 + b1 + 1.0).max(b0 + t1 + 1.0);
+            ys.push(ys[k - 1] + (t0 + t1 + 3.0).max(b0 + b1 + 4.0).max(t0 + b1 + 1.0).max(b0 + t1 + 1.0));
         }
-        let (front, back) = (-limits[0].1, out[out.len() - 1].y + limits[limits.len() - 1].1);
-        let margin = Edge::parse(&self.edge, self.edge_size).most(1.2).size() + 2.0;
-        let (w, d, nx, ny) = self.outline((across + 2.0 * margin).max(24.0), (back - front + 2.0 * margin).max(24.0));
-        out.iter_mut().for_each(|l| l.y -= (front + back) / 2.0);
-        // A wider rack than needed shares the room out between the wrenches.
-        for (l, span) in out.iter_mut().zip(spans) {
-            let more = (w - 2.0 * margin - span).max(0.0);
-            if self.width > 0.0 && l.seats.len() > 1 && more > 0.01 {
-                let each = more / (l.seats.len() - 1) as f64;
-                for (k, s) in l.seats.iter_mut().enumerate() {
-                    let by = each * k as f64 - more / 2.0;
-                    s.x += by;
-                    s.tag += by;
+        let (front, back) = (-limits[0].1, ys[ys.len() - 1] + limits[limits.len() - 1].1);
+        ys.iter_mut().for_each(|y| *y -= (front + back) / 2.0);
+        let need = |k: usize, a: usize, b: usize| (place(&lines[k][a..b], axis[k]).1 + 2.0 * margin).max(24.0);
+        let all = self.pieces(&lines, &need, (back - front + 2.0 * margin).max(24.0), 0.0);
+        let mut out = vec![];
+        for piece in &all.list {
+            let mut here = vec![];
+            for (k, l) in lines.iter().enumerate() {
+                let (a, b) = piece.runs[k];
+                if a == b {
+                    continue;
                 }
-                l.left -= more / 2.0;
-                l.right += more / 2.0;
+                let (mut line, span) = place(&l[a..b], axis[k]);
+                (line.y, line.out) = (ys[k], outs[k]);
+                // A wider rack than needed shares the room out between the wrenches.
+                let more = (piece.w - 2.0 * margin - span).max(0.0);
+                let n = line.seats.len();
+                if self.width > 0.0 && n > 1 && more > 0.01 {
+                    let each = more / (n - 1) as f64;
+                    for (k, s) in line.seats.iter_mut().enumerate() {
+                        let by = each * k as f64 - more / 2.0;
+                        s.x += by;
+                        s.tag += by;
+                    }
+                    line.left -= more / 2.0;
+                    line.right += more / 2.0;
+                }
+                here.push(line);
             }
+            out.push(here);
         }
         Ok(Lay {
+            all,
             lines: out,
-            w,
-            d,
-            nx,
-            ny,
             rail,
             top,
             tall,

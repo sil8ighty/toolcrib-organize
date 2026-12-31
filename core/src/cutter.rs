@@ -19,11 +19,11 @@ const SIDE: f64 = 2.2;
 const REST: f64 = 0.05;
 
 /// The lane one tool lies in, seen from its end.
-struct Lane {
+pub(crate) struct Lane {
     /// Half the width.
-    half: f64,
-    deep: f64,
-    round: bool,
+    pub half: f64,
+    pub deep: f64,
+    pub round: bool,
 }
 
 impl Lane {
@@ -58,7 +58,7 @@ impl Lane {
     }
 
     /// Open at the top, with both lips finished.
-    fn outline(&self, x: f64, ridge: f64, lip: Edge) -> Loop {
+    pub fn outline(&self, x: f64, ridge: f64, lip: Edge) -> Loop {
         let (r, zf) = (self.half, ridge - self.deep);
         let mut lip = lip.most(self.deep * 0.4);
         if self.round {

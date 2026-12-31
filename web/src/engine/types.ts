@@ -23,7 +23,7 @@ export type Node =
 
 export type Role = 'print' | 'foam' | 'rim' | 'label' | 'divider' | 'lid' | 'card' | 'plate' | 'part'
 /** A turn in degrees about an axis through a point, with a climb, in one stretch of opening. */
-export interface Motion { at: P3; axis: 'x' | 'z'; turn: number; rise: number; span: P2 }
+export interface Motion { at: P3; axis: 'x' | 'y' | 'z'; turn: number; rise: number; span: P2 }
 export interface Part { name: string; role: Role; count: number; copies: P3[]; node: Node; color?: string; bed?: number[]; motion?: Motion }
 export interface Reference { name: string; row: number; node: Node }
 export interface Note { level: 'warn' | 'info'; text: string; rows?: number[] }
@@ -43,18 +43,20 @@ export interface Base {
   over: Rect
 }
 /** A pattern pressed into the outside walls. */
-export interface Texture { kind: 'none' | 'ribs' | 'bands' | 'diamond' | 'hex' | 'brick' | 'tread' | 'studs'; size: number; depth: number }
+export interface Texture { kind: 'none' | 'ribs' | 'bands' | 'diagonal' | 'diamond' | 'hex' | 'triangle' | 'square' | 'brick' | 'herring' | 'weave' | 'chevron' | 'cubes' | 'tread' | 'pills' | 'studs'; size: number; depth: number }
 export type OutlineKind = 'round' | 'oval' | 'rect' | 'hexagon' | 'octagon' | 'half' | 'triangle'
 /** Small drawings to pick by. `ratio` is the depth a regular one has for its width. */
 export interface Samples {
   fonts: { id: string; name: string; w: number; d: string }[]
   textures: { id: Texture['kind']; name: string; d: string }[]
   outlines: { id: OutlineKind; name: string; ratio: number; d: string }[]
+  /** Usual hand tools: length, handle across and long, shaft, and the other end across, long and thick. */
+  forms: { id: string; group: string; name: string; dims: number[] }[]
 }
 export interface Bin extends Rim {
   base: Base; nx: number; ny: number; width: number; depth: number; units: number; custom_height: boolean; height: number
   wall: number; floor: number; corner: number; fillet: number; lip: 'stack' | 'none'
-  cols: number[]; rows: number[]; divider: number;
+  cols: number[]; rows: number[]; divider: number; /** Round cups, with their labels in the bottoms. */ cups: boolean;
   /** Compartments joined into one: first column and row, then last, counted from the front left. */
   merge: P4[]
   divider_drop: number; removable: boolean; divider_fit: number
@@ -101,7 +103,7 @@ export interface Plan {
   troubles: { id: string; level: 'warn' | 'info'; text: string }[]; notes: Note[]; strips: Rect[]; empty: number
 }
 export interface Pin { v: number; published?: boolean }
-export interface Row { size: string; label?: string | null; pins: Record<string, Pin>; /** How many of them. */ qty?: number }
+export interface Row { size: string; label?: string | null; pins: Record<string, Pin>; /** How many of them. */ qty?: number; /** The usual hand tool it is like. */ form?: string }
 export interface Rack extends Rim {
   base: Base; system: 'mm' | 'in'; sizes: Row[]; lines: number; small_first: boolean
   fit: number; gap: number; seat: number; step: number; hex: 'up' | 'down'; points: number; drive: number
@@ -110,24 +112,34 @@ export interface Rack extends Rim {
   lean: 'none' | 'all' | 'long'; lean_deg: number; lean_over: number; lean_fit: number
   /** Which collets these are, such as ER20. */
   series: string
-  hold: 'lay' | 'case' | 'stand'; cutter: Cutter; sunk: number; tip_up: boolean; finger: number; title: string
+  /** Cutters lie, lie in their cases, or stand. Sockets can lie "down". Wrenches and hand tools can go in "blocks". */
+  hold: 'lay' | 'case' | 'stand' | 'down' | 'blocks'; cutter: Cutter; sunk: number; tip_up: boolean; finger: number; title: string
   /** Cutters: a row for each group, the most in one row, and a label on every one. */
   by_group: boolean; wrap: number; label_each: boolean; label_len: boolean
   /** Outside size asked for, or 0 to suit the tools. */
   width: number; depth: number
   drain: boolean; drain_d: number; sit: number
   ends: 'combo' | 'open' | 'box'; label_back: boolean; rail: number
+  /** Print a holder longer than `bed` in pieces. */
+  split: boolean; bed: P2
+  /** The most wrenches in one block, or 0 for as many as fit. */
+  each: number
+  /** Hand tools: every other one turned round, and a channel for fingers. */
+  nest: boolean; trough: boolean
+  /** Slanted racks: each divider's thickness, height and depth, and its notch. */
+  fin: number; fin_h: number; fin_d: number; notch: boolean
 }
 /** What every box has for its outside. */
 interface Dressed { outline: OutlineKind; corner: number; texture: Texture; font: string; text: string; text_size: number }
-export interface Canister extends Dressed { across: number; depth: number; height: number; wall: number; floor: number; lid: number; pitch: number; fit: number; gasket: number; grip: boolean; lid_texture: boolean; side: string; side_size: number }
+export interface Canister extends Dressed { across: number; depth: number; height: number; wall: number; floor: number; lid: number; pitch: number; fit: number; gasket: number; grip: boolean; lid_texture: boolean; lid_look: Texture | null; side: string; side_size: number }
 export interface TipOut extends Dressed { width: number; depth: number; height: number; wall: number; tip: number; cells: number; join: boolean; mount: boolean }
-export interface Case extends Dressed { width: number; depth: number; base: number; lid: number; wall: number; floor: number; cols: number; rows: number; screw: number; snap: number; side: string; side_size: number }
-export type Shape = 'canister' | 'tipout' | 'case'
-/** A box that closes. It keeps the sizes of all three shapes. */
-export interface Boxed { shape: Shape; canister: Canister; tipout: TipOut; case: Case }
+export interface Case extends Dressed { width: number; depth: number; base: number; lid: number; wall: number; floor: number; cols: number; rows: number; screw: number; snap: number; lid_look: Texture | null; side: string; side_size: number }
+export interface Chest extends Pick<Dressed, 'texture' | 'font' | 'text_size'> { nx: number; ny: number; drawers: number; tall: number; wall: number; cols: number; rows: number; feet: boolean; magnets: boolean; lip: boolean; labels: string[] }
+export type Shape = 'canister' | 'tipout' | 'case' | 'chest'
+/** A box that closes. It keeps the sizes of every shape. */
+export interface Boxed { shape: Shape; canister: Canister; tipout: TipOut; case: Case; chest: Chest }
 export type Cutter = 'mill' | 'ball' | 'chamfer' | 'drill' | 'spot' | 'reamer' | 'tap'
-export type Design = ({ kind: 'bin' } & Bin) | ({ kind: 'socket' | 'wrench' | 'collet' | 'cutter' } & Rack)
+export type Design = ({ kind: 'bin' } & Bin) | ({ kind: 'socket' | 'wrench' | 'collet' | 'cutter' | 'hand' | 'slant' } & Rack)
 
 export interface ToolSet {
   id: string; kind: 'socket' | 'wrench' | 'collet' | 'cutter'; name: string; maker: string; series?: string; cutter?: Cutter; points: number; drive: number
