@@ -4,6 +4,7 @@ import { stl, threemf, together } from './engine/files.ts'
 import { prepare, slug, tooBig } from './engine/pack.ts'
 import type { Bin, Design, Rack, Rect, ToolSet } from './engine/types.ts'
 import { Icon } from './fields.tsx'
+import { begin, startOf, StartPick, type Start } from './looks.tsx'
 import { BinInside, BinOutside, RackOutside } from './panels.tsx'
 import { download, Line, Name, Sheet, type Job, type Mode } from './shared.tsx'
 import { SizeTable } from './SizeTable.tsx'
@@ -138,6 +139,15 @@ export function DesignMode({ core, p, set, view, read, show, menu, setMenu, mess
   const L = { unit: p.unit, read }
   const setRack = (r: Rack, t?: string) => rack && change({ kind: rack.kind, ...r } as Design, t), setBin = (b: Bin, t?: string) => change({ ...b, kind: 'bin' } as Design, t)
 
+  // Going back to a kind brings back the bin it was.
+  const kept = useRef(new Map<string, Bin>())
+  const turnInto = (k: Start) => {
+    if (!bin || startOf(bin) === k) return
+    const at = p.editing ?? ''
+    kept.current.set(at + startOf(bin), bin)
+    setBin((!editing && kept.current.get(at + k)) || begin(bin, k, !!editing))
+  }
+
   return <>
     {built.error && <p className="stop" role={empty ? undefined : 'alert'}><Icon n={empty ? 'info' : 'warn'} />{built.error}</p>}
     {!preview && !built.error && <p className="stop">{error || 'Loading the geometry engine'}</p>}
@@ -150,11 +160,11 @@ export function DesignMode({ core, p, set, view, read, show, menu, setMenu, mess
         <select aria-label="Which drawer to add it to" value={to ? target : ''} onChange={e => setTarget(e.target.value)}>{drawers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}<option value="">New drawer</option></select></>}</div>}
 
     <aside className="card left" aria-label={rack ? 'Tools' : 'Inside the bin'}>
-      <h2>{rack ? rack.kind === 'collet' && rack.series ? `${rack.series} collets` : { socket: 'Sockets', wrench: 'Wrenches', collet: 'Collets', cutter: cutters[rack.cutter] }[rack.kind] : 'Inside the bin'}{rack && <span className="num">{count(rack)}</span>}</h2>
+      <h2>{rack ? rack.kind === 'collet' && rack.series ? `${rack.series} collets` : { socket: 'Sockets', wrench: 'Wrenches', collet: 'Collets', cutter: cutters[rack.cutter] }[rack.kind] : 'Bin'}{rack && <span className="num">{count(rack)}</span>}</h2>
       <div className="scroll">{rack
         ? <SizeTable key={kind + p.editing} kind={rack.kind} rack={rack} rows={rows} flagged={flagged} unit={p.unit} sets={sets} read={read} focus={focus} setFocus={setFocus}
             expand={(t, s) => core.sizes(t, s)} nominal={(s, u) => core.nominal(s, u)} set={setRack} fill={(next, i) => fillUp(core, rack, { ...next, kind: rack.kind }, i)} />
-        : bin && <BinInside value={bin} set={setBin} {...L} />}</div>
+        : bin && <><StartPick sized={!!editing} value={startOf(bin)} set={turnInto} /><BinInside value={bin} set={setBin} {...L} /></>}</div>
     </aside>
 
     <aside className="card right" aria-label="Settings">

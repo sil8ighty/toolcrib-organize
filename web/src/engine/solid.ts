@@ -42,6 +42,14 @@ export class SolidEngine {
     const k = this.#k
     switch (n.op) {
       case 'stack': return [this.#move(this.#once('s' + JSON.stringify(n.secs), () => this.#stack(n.secs)), n.x, n.y, 0)]
+      case 'loft': {
+        const parts: ShapeHandle[] = [], w = (i: number) => this.#wire(n.secs[i][1], 'z', n.secs[i][0])
+        for (let i = 0; i + 1 < n.secs.length; i++) {
+          const [a, b] = [n.secs[i], n.secs[i + 1]]
+          parts.push(JSON.stringify(a[1]) === JSON.stringify(b[1]) ? k.extrude(k.makeFace(w(i)), 0, 0, b[0] - a[0]) : k.loft([w(i), w(i + 1)], true, true))
+        }
+        return [parts.length > 1 ? k.fuseAll(parts) : parts[0]]
+      }
       case 'pocket': {
         const { w, d, h, r, rb } = n
         return [this.#move(this.#once(`p${w},${d},${h},${r},${rb}`, () => this.#pocket(w, d, h, r, rb)), n.x, n.y, n.z)]

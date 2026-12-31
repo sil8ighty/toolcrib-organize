@@ -46,6 +46,8 @@ pub struct Rack {
     /// second color), "engraved" or "none"
     pub label_style: String,
     pub label_size: f64,
+    /// Which of the fonts in text.rs its letters use.
+    pub font: String,
     /// Which way wrench numbers read: "auto", "across" or "along" the wrench.
     pub label_turn: String,
 
@@ -133,6 +135,7 @@ impl Default for Rack {
             drive: 9.525,
             hold_magnet: false,
             label_style: "top".into(),
+            font: "plex".into(),
             label_size: 5.0,
             label_turn: "auto".into(),
             edge: "chamfer".into(),
@@ -466,7 +469,7 @@ impl Rack {
     pub(crate) fn fitting(&self, tags: Vec<Tag>, notes: &mut Vec<Note>) -> Vec<Tag> {
         let (mut kept, mut left_off) = (vec![], false);
         for mut g in tags {
-            let Some(t) = text::layout(&g.text, g.size) else {
+            let Some(t) = text::layout(&self.font, &g.text, g.size) else {
                 continue;
             };
             if t.width > g.room {
@@ -490,7 +493,7 @@ impl Rack {
         let mut small = false;
         for g in tags {
             small |= g.size < 3.0;
-            let Some(t) = text::layout(&g.text, g.size) else {
+            let Some(t) = text::layout(&self.font, &g.text, g.size) else {
                 continue;
             };
             let at = |z: f64, h: f64| t.turned(g.x, g.y, z, h, g.turn);

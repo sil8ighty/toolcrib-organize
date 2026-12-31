@@ -257,11 +257,13 @@ export class Viewport {
   }
 
   /** One design on its own. */
-  show(shown: Shown[], size: P3, guess = false) {
+  /** `beside` puts copies around it, to show how they fit together. */
+  show(shown: Shown[], size: P3, guess = false, beside: { at: P3; turn: boolean }[] = []) {
     this.#frame = this.#mark = null; this.#ghost([])
     this.#group.position.set(0, 0, 0)
     const alone = this.#make(shown, undefined, guess); alone.userData.id = ALONE
-    this.#swap([alone], new Set(shown.map(s => s.mesh)), size)
+    const others = beside.map(n => { const g = this.#make(shown, undefined, guess); g.position.set(...n.at); if (n.turn) g.rotation.z = Math.PI; g.traverse(o => { o.userData.beside = true; delete o.userData.travel }); return g })
+    this.#swap([alone, ...others], new Set(shown.map(s => s.mesh)), size)
   }
 
   /** Moves the parts of a box to where they are when it is this far open, from 0 to 1. */
@@ -302,7 +304,7 @@ export class Viewport {
       const { role, id, held } = o.userData
       if (o instanceof T.LineSegments) {
         const m = o.material as T.LineBasicMaterial
-        o.visible = role === 'drawer' || this.#opt.edges
+        o.visible = role === 'drawer' || this.#opt.edges && !o.userData.beside
         m.clippingPlanes = role === 'drawer' ? [] : clip
         if (role === 'drawer') m.color.set(d ? 0x5a616b : 0x8b95a0); else { m.color.set(d ? 0x0d0e10 : 0x5c6670); m.opacity = d ? 0.7 : 0.55 }
       } else if (o instanceof T.Mesh) {
@@ -313,6 +315,7 @@ export class Viewport {
         o.visible = !tool || this.#opt.tools
         m.color.set(on ? (d ? 0x9cc3dd : 0x3b7ba0) : tool ? (d ? 0x9ba0a6 : 0x9aa1a8) : wrong ? (d ? 0xd9776f : 0xe08a83) : id && id === this.#id ? (d ? 0x7fa9c4 : 0x8fb9d1)
           : role === 'label' ? 0x457b9d : role === 'rim' ? o.userData.color ?? 0xe8702a : role === 'foam' ? o.userData.color ?? 0x2a2c30 : role === 'lid' || role === 'divider' || role === 'part' ? (d ? 0x8f98a3 : 0xc3ccd4) : role === 'plate' ? (d ? 0x7c828b : 0xb4bcc5) : d ? 0xb4b9c0 : 0xe4e7ea)
+        if (o.userData.beside) m.color.set(d ? 0x565b63 : 0xc2c9d0)
         m.metalness = tool ? 0.85 : 0; m.roughness = tool ? 0.34 : role === 'foam' ? 0.95 : 0.72
         const side = this.#opt.section ? T.DoubleSide : T.FrontSide
         if (m.side !== side) m.needsUpdate = true

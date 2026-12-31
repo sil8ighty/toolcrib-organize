@@ -49,6 +49,9 @@ fn arc(a: P2, m: P2, b: P2, mut add: impl FnMut(P2)) {
 pub fn of(n: &Node) -> Box3 {
     match n {
         Node::Stack { x, y, secs } => secs.iter().fold(EMPTY, |b, s| join(b, upright(*x, *y, s.w, s.d, s.z, s.z))),
+        Node::Loft { secs } => secs
+            .iter()
+            .fold(EMPTY, |b, (z, l)| join(b, of(&Node::Prism { axis: Axis::Z, at: *z, h: 0.0, loops: vec![l.clone()] }))),
         Node::Pocket { x, y, z, w, d, h, .. } => upright(*x, *y, *w, *d, *z, z + h),
         Node::Cone { x, y, z, r1, r2, h } => {
             let r = 2.0 * r1.max(*r2);

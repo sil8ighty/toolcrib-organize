@@ -21,6 +21,12 @@ export class MeshEngine {
     const M = this.#w.Manifold
     switch (n.op) {
       case 'stack': return this.#rings(n.x, n.y, n.secs)
+      case 'loft': {
+        // Every outline gets the same points, enough for its widest curve.
+        const need = n.secs.map(s => sweeps(s[1])), k = need[0].map((_, i) => Math.max(...need.map(q => q[i])))
+        const rings = n.secs.map(([z, l]) => flatten(l, k).map(([x, y]): [number, number, number] => [x, y, z]))
+        return this.#skin(rings)
+      }
       case 'pocket': {
         const { w, d, r, rb, z, h } = n, secs: Section[] = []
         if (rb > 0.01) {
@@ -113,7 +119,7 @@ export class MeshEngine {
   }
 
   #section(loops: Loop[]): CrossSection {
-    return this.#k(this.#w.CrossSection.evenOdd(loops.map(flatten)))
+    return this.#k(this.#w.CrossSection.evenOdd(loops.map(l => flatten(l))))
   }
 
   /** A groove wound past both ends, then cut level. */
@@ -138,22 +144,27 @@ export class MeshEngine {
   }
 
   #rings(x: number, y: number, secs: Section[]): Manifold {
-    const k = steps(Math.max(...secs.map(s => s.r)), Math.PI / 2), per = 4 * (k + 1)
-    const v = new Float32Array(secs.length * per * 3), t: number[] = []
-    let o = 0
-    for (const s of secs) {
+    const k = steps(Math.max(...secs.map(s => s.r)), Math.PI / 2)
+    return this.#skin(secs.map(s => {
+      const ring: [number, number, number][] = []
       const hx = s.w / 2 - s.r, hy = s.d / 2 - s.r
       for (const [q, sx, sy] of [[0, 1, 1], [1, -1, 1], [2, -1, -1], [3, 1, -1]]) for (let i = 0; i <= k; i++) {
         const a = (q + i / k) * Math.PI / 2
-        v[o++] = x + sx * hx + s.r * Math.cos(a); v[o++] = y + sy * hy + s.r * Math.sin(a); v[o++] = s.z
+        ring.push([x + sx * hx + s.r * Math.cos(a), y + sy * hy + s.r * Math.sin(a), s.z])
       }
-    }
+      return ring
+    }))
+  }
+
+  /** Closed solid through rings of points that go round the same way. */
+  #skin(rings: [number, number, number][][]): Manifold {
+    const per = rings[0].length, v = new Float32Array(rings.flat(2)), t: number[] = []
     for (let i = 1; i < per - 1; i++) t.push(0, i + 1, i)
-    for (let s = 0; s < secs.length - 1; s++) for (let i = 0; i < per; i++) {
+    for (let s = 0; s < rings.length - 1; s++) for (let i = 0; i < per; i++) {
       const a = s * per + i, b = s * per + (i + 1) % per
       t.push(a, b, b + per, a, b + per, a + per)
     }
-    const top = (secs.length - 1) * per
+    const top = (rings.length - 1) * per
     for (let i = 1; i < per - 1; i++) t.push(top, top + i, top + i + 1)
     return this.#k(new this.#w.Manifold(new this.#w.Mesh({ numProp: 3, vertProperties: v, triVerts: new Uint32Array(t) })))
   }
@@ -170,13 +181,19 @@ export function arcOf(a: P2, m: P2, b: P2) {
   return { c, r: Math.hypot(a[0] - c[0], a[1] - c[1]), from, sweep }
 }
 
-function flatten(l: Loop): P2[] {
+/** Flat pieces each curve of an outline needs. */
+function sweeps(l: Loop): number[] {
+  let a = l.start
+  return l.segs.map(s => { const b = 'line' in s ? s.line : s.arc[1], from = a; a = b; if ('line' in s) return 1; const { r, sweep } = arcOf(from, s.arc[0], b); return steps(r, Math.abs(sweep)) })
+}
+
+function flatten(l: Loop, pieces?: number[]): P2[] {
   const out: P2[] = [l.start]
-  for (const s of l.segs) {
+  for (const [j, s] of l.segs.entries()) {
     const a = out[out.length - 1]
     if ('line' in s) out.push(s.line)
     else {
-      const { c, r, from, sweep } = arcOf(a, s.arc[0], s.arc[1]), k = steps(r, Math.abs(sweep))
+      const { c, r, from, sweep } = arcOf(a, s.arc[0], s.arc[1]), k = pieces?.[j] ?? steps(r, Math.abs(sweep))
       for (let i = 1; i < k; i++) out.push([c[0] + r * Math.cos(from + sweep * i / k), c[1] + r * Math.sin(from + sweep * i / k)])
       out.push(s.arc[1])
     }

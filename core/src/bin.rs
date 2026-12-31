@@ -5,7 +5,9 @@
 
 use crate::recipe::*;
 use crate::rim::Rim;
+use crate::shape::Face;
 use crate::text;
+use crate::texture::{Patch, Texture, left};
 use crate::units::both;
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
@@ -219,6 +221,8 @@ pub struct Bin {
     /// "raised", "top", "inlay" or "engraved", as on a rack
     pub label_style: String,
     pub label_size: f64,
+    /// Which of the fonts in text.rs its letters use.
+    pub font: String,
 
     /// Text cut into the outside of the front wall.
     pub front: String,
@@ -233,8 +237,15 @@ pub struct Bin {
     /// A slot in the low front for a label card that slides in from above.
     pub card: bool,
     pub card_text: String,
-    /// Upright grooves around the outside.
+    /// Ribs around the outside, as files from before textures asked for them.
     pub grip: bool,
+    pub texture: Texture,
+    /// Sides that get the texture: front, back, left, right.
+    pub textured: [bool; 4],
+    /// Text cut into the other three walls: back, left, right.
+    pub sides: [String; 3],
+    pub lid_text: String,
+    pub lid_text_size: f64,
 
     /// Lanes from front to back, with slots for plates that can be moved.
     /// The lanes are the columns.
@@ -302,6 +313,7 @@ impl Default for Bin {
             tab_angle: 45.0,
             labels: vec![],
             label_style: "raised".into(),
+            font: "plex".into(),
             label_size: 6.0,
             front: String::new(),
             front_size: 10.0,
@@ -311,6 +323,11 @@ impl Default for Bin {
             card: false,
             card_text: String::new(),
             grip: false,
+            texture: Texture::default(),
+            textured: [true; 4],
+            sides: Default::default(),
+            lid_text: String::new(),
+            lid_text_size: 12.0,
             slots: false,
             slot_step: 15.0,
             cradle: true,
@@ -515,12 +532,12 @@ impl Bin {
                     PLATE,
                     Loop::poly(&[[l + c, 0.0], [r - c, 0.0], [r, c], [r, long - c], [r - c, long], [l + c, long], [l, long - c], [l, c]]),
                 )];
-                if let Some(t) = text::layout(name, 10.0).filter(|_| !name.is_empty()) {
+                if let Some(t) = text::layout(&self.font, name, 10.0).filter(|_| !name.is_empty()) {
                     let cap = self.label_size.min(10.0 * (b - a - 2.0) / t.width).min(10.0 * (long - 3.0) / t.tall);
                     if cap < 3.0 {
                         notes.push(warn(format!("The label \"{name}\" is only {} tall. Under 3 mm rarely prints cleanly.", both(cap))));
                     }
-                    if let Some(t) = text::layout(name, cap).filter(|_| cap > 1.5) {
+                    if let Some(t) = text::layout(&self.font, name, cap).filter(|_| cap > 1.5) {
                         all.push(t.solid(0.0, long - 1.5 - t.tall / 2.0, PLATE - 0.3, 0.9));
                     }
                 }
@@ -860,7 +877,7 @@ impl Bin {
                                 let (vx0, vx1) = (tx0.max(x0), tx1.min(x1));
                                 let room = td - back - 1.6;
                                 let mut cap = self.label_size.min(room);
-                                if let Some(t0) = text::layout(s, cap) {
+                                if let Some(t0) = text::layout(&self.font, s, cap) {
                                     let fit = vx1 - vx0 - 3.0;
                                     if t0.width > fit {
                                         cap *= fit / t0.width;
@@ -875,7 +892,7 @@ impl Bin {
                                             both(cap)
                                         )));
                                     }
-                                    if let Some(tx) = text::layout(s, cap) {
+                                    if let Some(tx) = text::layout(&self.font, s, cap) {
                                         texts.push((tx, (vx0 + vx1) / 2.0, y1 - back - (td - back) / 2.0));
                                     }
                                 }
@@ -894,11 +911,12 @@ impl Bin {
 
         // Dividers can stop short of the rim.
         if drop > 0.0 {
-            let r = (R_OUT - t).max(0.3);
-            cavities.push(slab(0.0, 0.0, iw, id, r, h - drop, rim + 2.0 + drop));
+            // The same corners as the compartments below. Any other radius leaves a
+            // ledge, and a nearly equal one a sliver that CAD engines get wrong.
+            cavities.push(slab(0.0, 0.0, iw, id, rc, h - drop, rim + 2.0 + drop));
             let rim = edge.most((t * 0.4).min(0.9).min(drop - 0.2));
             if !lip && rim != Edge::Sharp {
-                cavities.push(flare(0.0, 0.0, iw, id, r, h, rim));
+                cavities.push(flare(0.0, 0.0, iw, id, rc, h, rim));
             }
             if scoop {
                 notes.push(info("Lowered dividers also trim scoops above that height."));
@@ -959,6 +977,11 @@ impl Bin {
                 b: Box::new(env),
             });
             tools.push(lip_cut(w, d, h));
+        } else if drop > 0.0 {
+            // The opening shares walls with the compartments. Cutting them out
+            // before the feet, cutouts and front keeps CAD engines from mixing
+            // those shared faces up with the rest.
+            solids = vec![cut(fuse(solids), cavities)];
         } else {
             tools.extend(cavities);
         }
@@ -999,13 +1022,7 @@ impl Bin {
                 &mut notes,
             );
         }
-        if self.grip {
-            self.grooves(w, d, z0 + 2.0, h - 2.5, card.is_some() || !self.front.trim().is_empty(), &mut tools, &mut notes);
-        }
-
-        if let Some(t) = self.front_text(w, d, z0.max(1.0) + 0.8, low.as_ref().map_or(h, |f| f.h) - 1.0, body_top, &mut notes) {
-            tools.push(t);
-        }
+        self.decorate(w, d, [z0, h, body_top], low.as_ref(), card.is_some(), &mut tools, &mut notes);
 
         let mut body = Node::Cut {
             base: Box::new(fuse(solids)),
@@ -1140,11 +1157,11 @@ impl Bin {
             let (y, tall) = (FRAME - d / 2.0 + (SLOT - CARD) / 2.0, low.as_ref().map_or(h, |f| f.h) - zs - 0.3);
             let mut all = vec![bar(-cw / 2.0, y, zs + 0.1, cw / 2.0, y + CARD, zs + tall)];
             let s = self.card_text.trim();
-            if let Some(first) = text::layout(s, 10.0).filter(|_| !s.is_empty()) {
+            if let Some(first) = text::layout(&self.font, s, 10.0).filter(|_| !s.is_empty()) {
                 let cap = (10.0 * (tall - 3.4) / first.tall).min(10.0 * (cw - 7.0) / first.width).min(10.0);
                 if cap < 2.0 {
                     notes.push(warn("The label card’s text is too long to fit, so the card is blank."));
-                } else if let Some(t) = text::layout(s, cap) {
+                } else if let Some(t) = text::layout(&self.font, s, cap) {
                     if cap < 3.0 {
                         notes.push(warn(format!("The label card’s text is only {} tall. Under 3 mm rarely prints cleanly.", both(cap))));
                     }
@@ -1175,7 +1192,7 @@ impl Bin {
                     role: "lid",
                     count: 1,
                     copies: vec![],
-                    node: self.lid_node(w, d, h),
+                    node: self.lid_node(w, d, h, &mut notes),
                     color: None,
                     bed: None,
                     motion: None,
@@ -1241,39 +1258,75 @@ impl Bin {
         Some((cw, f.h - tall))
     }
 
-    /// Upright grooves around the outside, for grip.
+    /// Text and texture on the four outside walls. `z` is where the body
+    /// starts, its height, and the top of its lip.
     #[allow(clippy::too_many_arguments)]
-    fn grooves(&self, w: f64, d: f64, lo: f64, hi: f64, plain: bool, tools: &mut Vec<Node>, notes: &mut Vec<Note>) {
-        const DEEP: f64 = 0.5;
-        if self.vents {
-            notes.push(info("The vents take the place of the grip grooves."));
-            return;
-        }
-        if self.wall < DEEP + 0.7 || hi - lo < 6.0 {
-            notes.push(warn("Grip grooves need walls at least 1.2 mm thick and a taller bin."));
-            return;
-        }
+    fn decorate(&self, w: f64, d: f64, z: [f64; 3], low: Option<&Front>, card: bool, tools: &mut Vec<Node>, notes: &mut Vec<Note>) {
+        let texture = if self.grip && !self.texture.on() { Texture { kind: "ribs".into(), size: 5.0, depth: 0.5 } } else { self.texture.clone() };
+        let [z0, h, top] = z;
+        let (x, y) = (w / 2.0, d / 2.0);
+        let (a, b) = (x - R_OUT, y - R_OUT);
+        let flat = |from: P2, to: P2| Face::Flat { from, to };
+        let faces = [flat([-a, -y], [a, -y]), flat([a, y], [-a, y]), flat([-x, b], [-x, -b]), flat([x, -b], [x, b])];
+        let words = [&self.front, &self.sides[0], &self.sides[1], &self.sides[2]];
+        let names = ["front", "back", "left", "right"];
+        let mut patches = vec![];
         for side in 0..4 {
-            // Grooves would run into a cutout, or spoil what is written in front.
-            if (side == 0 && plain) || (self.cutouts[side] && !(self.open_front && side != 1)) {
+            let (f, s) = (faces[side], words[side].trim());
+            let long = f.long();
+            // An open front takes the place of cutouts in front and at the sides.
+            let dip = self.cutouts[side] && (low.is_none() || side == 1);
+            let under = |z: f64| if dip { z.min(top - self.cutout_depth.max(3.0) - 1.0) } else { z };
+            if side == 0 && card {
+                if !s.is_empty() {
+                    notes.push(info("The label card takes the place of the front text."));
+                }
                 continue;
             }
-            let len = if side < 2 { w } else { d };
-            let n = ((len - 2.0 * (R_OUT + 1.5)) / 5.0).floor();
-            if n < 1.0 {
+            let mut plate = None;
+            if !s.is_empty() {
+                let lo = z0.max(1.0) + 0.8;
+                let full = [1.0, long - 1.0, lo, under(h - 1.0)];
+                let rooms = match (low, side) {
+                    (Some(l), 0) => vec![[1.0, long - 1.0, lo, l.h - 1.0]],
+                    // Beside an open front there is a low strip and a tall end.
+                    (Some(l), 2 | 3) => {
+                        let tall = (y - l.to - R_OUT - 2.0).max(0.0);
+                        vec![[1.0, long - 1.0, lo, l.h - 1.0], if side == 2 { [1.0, tall, lo, h - 1.0] } else { [long - tall, long - 1.0, lo, h - 1.0] }]
+                    }
+                    _ => vec![full],
+                };
+                let (cuts, at) = self.wall_text(s, names[side], f, &rooms, notes);
+                tools.extend(cuts);
+                plate = at;
+            }
+            if self.vents || !self.textured[side] {
                 continue;
             }
-            let out = if side < 2 { d } else { w } / 2.0;
-            let v = |u: f64, k: f64| if side < 2 { [u, k] } else { [k, u] };
-            let sign = if side % 2 == 0 { -1.0 } else { 1.0 };
-            let l = Loop::poly(&[v(-1.4, sign * (out + 0.4)), v(1.4, sign * (out + 0.4)), v(0.5, sign * (out - DEEP)), v(-0.5, sign * (out - DEEP))]);
-            tools.push(Node::At {
-                item: Box::new(prism(Axis::Z, lo, hi - lo, l)),
-                at: (0..=n as i64)
-                    .map(|i| (i as f64 - n / 2.0) * 5.0)
-                    .map(|u| if side < 2 { [u, 0.0, 0.0] } else { [0.0, u, 0.0] })
-                    .collect(),
+            let (lo, hi) = (z0 + 2.0, under(h - 2.5));
+            let hi = if side == 0 { low.map_or(hi, |l| l.h - 2.0) } else { hi };
+            let mut area = vec![[0.5, lo], [long - 0.5, lo], [long - 0.5, hi], [0.5, hi]];
+            if let (Some(l), 2 | 3) = (low, side) {
+                // Stops short of the slope, and runs along it.
+                let ends = if side == 2 { [b - l.from, b - l.to] } else { [l.to + b, l.from + b] };
+                let zs = if side == 2 { [l.h, l.top] } else { [l.top, l.h] };
+                area = left(area, [ends[0], zs[0]], [ends[1], zs[1]], 2.5);
+                if area.len() < 3 {
+                    continue;
+                }
+            }
+            let p = Patch::new(f, area);
+            patches.extend(match plate {
+                Some((at, size)) => p.around(at, size),
+                None => Some(p),
             });
+        }
+        if self.vents && texture.on() {
+            notes.push(info("The vents take the place of the texture."));
+        } else if texture.on() && patches.is_empty() {
+            notes.push(info("Every side with the texture has text or a label card, so none was added."));
+        } else {
+            tools.extend(texture.cut(&patches, self.wall, notes));
         }
     }
 
@@ -1290,47 +1343,33 @@ impl Bin {
         out
     }
 
-    /// Text to cut into the front wall, held to the height between lo and hi.
-    fn front_text(&self, w: f64, d: f64, lo: f64, hi: f64, top: f64, notes: &mut Vec<Note>) -> Option<Node> {
-        let s = self.front.trim();
-        if s.is_empty() {
-            return None;
-        }
-        if self.card && self.open_front {
-            notes.push(info("The label card takes the place of the front text."));
-            return None;
-        }
+    /// Text to cut into a wall, in whichever of these areas it can be biggest.
+    /// Each area is its start and end along the wall, then its bottom and top.
+    fn wall_text(&self, s: &str, name: &str, f: Face, rooms: &[[f64; 4]], notes: &mut Vec<Note>) -> (Vec<Node>, Option<(P2, P2)>) {
         if self.wall < FRONT + 0.4 {
-            notes.push(warn("The front text needs walls at least 0.8 mm thick, so it was left off."));
-            return None;
+            notes.push(warn(format!("The text on the {name} needs walls at least 0.8 mm thick, so it was left off.")));
+            return (vec![], None);
         }
-        let hi = if self.cutouts[0] && !self.open_front {
-            hi.min(top - self.cutout_depth.max(3.0) - 1.0)
-        } else {
-            hi
+        let Some(first) = text::layout(&self.font, s, 10.0) else {
+            return (vec![], None);
         };
-        let first = text::layout(s, 10.0)?;
         // Marks such as "/" stand taller than the letters.
-        let cap = self
-            .front_size
-            .clamp(2.0, 60.0)
-            .min((hi - lo) * 10.0 / first.tall)
-            .min((w - 2.0 * R_OUT - 2.0) * 10.0 / first.width);
+        let most = |r: &[f64; 4]| ((r[3] - r[2]) * 10.0 / first.tall).min((r[1] - r[0]) * 10.0 / first.width);
+        let Some(room) = rooms.iter().max_by(|a, b| most(a).total_cmp(&most(b))) else {
+            return (vec![], None);
+        };
+        let cap = self.front_size.clamp(2.0, 60.0).min(most(room));
         if cap < 2.0 {
-            notes.push(warn("There is no room for the front text, so it was left off."));
-            return None;
+            notes.push(warn(format!("There is no room for the text on the {name}, so it was left off.")));
+            return (vec![], None);
         }
         if cap < 3.0 {
-            notes.push(warn(format!("The front text is only {} tall. Under 3 mm rarely prints cleanly.", both(cap))));
+            notes.push(warn(format!("The text on the {name} is only {} tall. Under 3 mm rarely prints cleanly.", both(cap))));
         } else if cap + 0.05 < self.front_size {
-            notes.push(info(format!("The front text was held to {} tall to fit.", both(cap))));
+            notes.push(info(format!("The text on the {name} was held to {} tall to fit.", both(cap))));
         }
-        let t = text::layout(s, cap)?;
-        Some(Node::Place {
-            item: Box::new(t.solid(0.0, 0.0, 0.0, FRONT + 1.0)),
-            // Read from the front: across, then up, cutting inwards from outside.
-            m: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, FRONT - d / 2.0, 0.0, 1.0, 0.0, (lo + hi) / 2.0],
-        })
+        let at = [(room[0] + room[1]) / 2.0, (room[2] + room[3]) / 2.0];
+        text::layout(&self.font, s, cap).map_or((vec![], None), |t| (f.engrave(&t, at[0], at[1], FRONT), Some((at, [t.width, t.tall]))))
     }
 
     fn dividers_on_grid(&self, spans: &[(f64, f64)], size: f64, n: f64) -> bool {
@@ -1459,7 +1498,7 @@ impl Bin {
         let (px, pz) = (s + web, (s + web) * 0.75f64.sqrt());
         let before = tools.len();
         for side in 0..4 {
-            if side == 0 && (scoop || low.is_some() || !self.front.trim().is_empty()) {
+            if side == 0 && (scoop || low.is_some() || !self.front.trim().is_empty()) || (side > 0 && !self.sides[side - 1].trim().is_empty()) {
                 continue;
             }
             let hi = if side == 1 { hi_back } else { hi };
@@ -1514,7 +1553,27 @@ impl Bin {
         }
     }
 
-    fn lid_node(&self, w: f64, d: f64, h: f64) -> Node {
+    fn lid_node(&self, w: f64, d: f64, h: f64, notes: &mut Vec<Note>) -> Node {
+        let lid = self.bare_lid(w, d, h);
+        let s = self.lid_text.trim();
+        let Some(first) = text::layout(&self.font, s, 10.0) else {
+            return lid;
+        };
+        let edge = if self.lid == "stack" { LIP_LAND + 1.5 } else { 3.0 };
+        let cap = self.lid_text_size.clamp(2.0, 100.0).min(10.0 * (w - 2.0 * edge) / first.width).min(10.0 * (d - 2.0 * edge) / first.tall);
+        if cap < 3.0 {
+            notes.push(warn(format!("The text on the lid is only {} tall. Under 3 mm rarely prints cleanly.", both(cap))));
+        } else if cap + 0.05 < self.lid_text_size {
+            notes.push(info(format!("The text on the lid was held to {} tall to fit.", both(cap))));
+        }
+        let top = h + 0.01 + 2.6 + (3.8 + 2.0 * self.lid_fit.clamp(0.05, 1.0)) / 2.0 + 1.2;
+        match text::layout(&self.font, s, cap) {
+            Some(t) if cap > 1.5 => cut(lid, vec![t.solid(0.0, 0.0, top - 0.6, 1.1)]),
+            _ => lid,
+        }
+    }
+
+    fn bare_lid(&self, w: f64, d: f64, h: f64) -> Node {
         let f = 2.0 * self.lid_fit.clamp(0.05, 1.0);
         let z = h + 0.01; // rests where a stacked bin would
         let plug = Node::Stack {

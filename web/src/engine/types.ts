@@ -8,6 +8,7 @@ export interface Section { w: number; d: number; r: number; z: number }
 export type Axis = 'x' | 'y' | 'z'
 export type Node =
   | { op: 'stack'; x: number; y: number; secs: Section[] }
+  | { op: 'loft'; secs: [number, Loop][] }
   | { op: 'pocket'; x: number; y: number; z: number; w: number; d: number; h: number; r: number; rb: number }
   | { op: 'cone'; x: number; y: number; z: number; r1: number; r2: number; h: number }
   | { op: 'prism'; axis: Axis; at: number; h: number; loops: Loop[] }
@@ -29,7 +30,7 @@ export interface Note { level: 'warn' | 'info'; text: string; rows?: number[] }
 export type Source = 'measured' | 'published' | 'between' | 'held' | 'estimated'
 export interface Cell { v: number; s: Source }
 export interface ResolvedRow { size: string; label: string; nominal: number; dims: Record<string, Cell> }
-export interface Output { parts: Part[]; refs: Reference[]; rows: ResolvedRow[]; size: P3; reach: Rect; top: number; swap: number | null; rim: number | null; notes: Note[] }
+export interface Output { parts: Part[]; refs: Reference[]; rows: ResolvedRow[]; size: P3; reach: Rect; top: number; swap: number | null; rim: number | null; notes: Note[]; /** Where others like it go beside it. */ nest?: { at: P3; turn: boolean }[] }
 /** Left, front, right, back. */
 export type Rect = [number, number, number, number]
 
@@ -41,6 +42,15 @@ export interface Base {
   /** How far the body reaches past its cells: left, front, right, back. */
   over: Rect
 }
+/** A pattern pressed into the outside walls. */
+export interface Texture { kind: 'none' | 'ribs' | 'bands' | 'diamond' | 'hex' | 'brick' | 'tread' | 'studs'; size: number; depth: number }
+export type OutlineKind = 'round' | 'oval' | 'rect' | 'hexagon' | 'octagon' | 'half' | 'triangle'
+/** Small drawings to pick by. `ratio` is the depth a regular one has for its width. */
+export interface Samples {
+  fonts: { id: string; name: string; w: number; d: string }[]
+  textures: { id: Texture['kind']; name: string; d: string }[]
+  outlines: { id: OutlineKind; name: string; ratio: number; d: string }[]
+}
 export interface Bin extends Rim {
   base: Base; nx: number; ny: number; width: number; depth: number; units: number; custom_height: boolean; height: number
   wall: number; floor: number; corner: number; fillet: number; lip: 'stack' | 'none'
@@ -50,8 +60,11 @@ export interface Bin extends Rim {
   divider_drop: number; removable: boolean; divider_fit: number
   scoop: boolean; scoop_r: number; scoop_flush: boolean; slope: number
   tab: 'none' | 'full' | 'left' | 'center' | 'right'; tab_depth: number; tab_width: number; tab_angle: number
-  labels: string[]; label_style: Label; label_size: number; front: string; front_size: number
+  labels: string[]; label_style: Label; label_size: number; font: string; front: string; front_size: number
+  /** Text on the back, left and right. */
+  sides: [string, string, string]; lid_text: string; lid_text_size: number
   open_front: boolean; front_h: number; front_run: number; card: boolean; card_text: string; grip: boolean
+  texture: Texture; textured: [boolean, boolean, boolean, boolean]
   slots: boolean; slot_step: number; cradle: boolean; plates: string[]; plate_fit: number
   cutouts: [boolean, boolean, boolean, boolean]; cutout_width: number; cutout_depth: number
   vents: boolean; vent_size: number; lid: 'none' | 'flat' | 'stack'; lid_fit: number; edge: EdgeStyle; edge_size: number
@@ -92,7 +105,7 @@ export interface Row { size: string; label?: string | null; pins: Record<string,
 export interface Rack extends Rim {
   base: Base; system: 'mm' | 'in'; sizes: Row[]; lines: number; small_first: boolean
   fit: number; gap: number; seat: number; step: number; hex: 'up' | 'down'; points: number; drive: number
-  hold_magnet: boolean; label_style: Label; label_size: number; label_turn: 'auto' | 'across' | 'along'
+  hold_magnet: boolean; label_style: Label; label_size: number; font: string; label_turn: 'auto' | 'across' | 'along'
   edge: EdgeStyle; edge_size: number
   lean: 'none' | 'all' | 'long'; lean_deg: number; lean_over: number; lean_fit: number
   /** Which collets these are, such as ER20. */
@@ -105,9 +118,11 @@ export interface Rack extends Rim {
   drain: boolean; drain_d: number; sit: number
   ends: 'combo' | 'open' | 'box'; label_back: boolean; rail: number
 }
-export interface Canister { across: number; height: number; wall: number; floor: number; lid: number; pitch: number; fit: number; gasket: number; grip: boolean; text: string; text_size: number }
-export interface TipOut { width: number; depth: number; height: number; wall: number; tip: number; cells: number; join: boolean; mount: boolean; text: string; text_size: number }
-export interface Case { width: number; depth: number; base: number; lid: number; wall: number; floor: number; corner: number; cols: number; rows: number; screw: number; snap: number; text: string; text_size: number }
+/** What every box has for its outside. */
+interface Dressed { outline: OutlineKind; corner: number; texture: Texture; font: string; text: string; text_size: number }
+export interface Canister extends Dressed { across: number; depth: number; height: number; wall: number; floor: number; lid: number; pitch: number; fit: number; gasket: number; grip: boolean; lid_texture: boolean; side: string; side_size: number }
+export interface TipOut extends Dressed { width: number; depth: number; height: number; wall: number; tip: number; cells: number; join: boolean; mount: boolean }
+export interface Case extends Dressed { width: number; depth: number; base: number; lid: number; wall: number; floor: number; cols: number; rows: number; screw: number; snap: number; side: string; side_size: number }
 export type Shape = 'canister' | 'tipout' | 'case'
 /** A box that closes. It keeps the sizes of all three shapes. */
 export interface Boxed { shape: Shape; canister: Canister; tipout: TipOut; case: Case }
@@ -134,7 +149,7 @@ export interface FoamLabel { id: string; text: string; of: string | null; x: num
 export interface Foam {
   /** Left to right, front to back, and thickness. */
   w: number; d: number; h: number; corner: number; top: number; top_color: string; base_color: string
-  make: 'foam' | 'print'; bit: number; web: number; label_depth: number
+  make: 'foam' | 'print'; bit: number; web: number; label_depth: number; font?: string
   tools: FoamTool[]; items: FoamItem[]; labels: FoamLabel[]
   /** Room given to newly placed tools. */
   fit?: number

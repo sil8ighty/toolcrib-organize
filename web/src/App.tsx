@@ -5,6 +5,7 @@ import { DrawerMode } from './DrawerMode.tsx'
 import { Drawers } from './Drawers.tsx'
 import type { Core } from './engine/core.ts'
 import { Icon } from './fields.tsx'
+import { Looks } from './looks.tsx'
 import { FoamMode } from './foam/FoamMode.tsx'
 import { packPics, unpackPics } from './foam/pics.ts'
 import { lettering } from './logo.ts'
@@ -39,8 +40,9 @@ function open(core: Core, text: string, base: Project): Project {
   let f; try { f = JSON.parse(text) } catch { throw new Error('That is not an Organizer file') }
   if (f?.app !== 'toolcrib-organizer' || !f.project) throw new Error('That is not an Organizer file')
   const q = f.project, merge = <T extends { base: object }>(a: T, b?: Partial<T>): T => ({ ...a, ...b, base: { ...a.base, ...b?.base } })
+  const dress = <T extends { texture: object }>(a: T, b?: Partial<T>): T => ({ ...a, ...b, texture: { ...a.texture, ...b?.texture } })
   const damaged = new Error('That file is damaged'), fresh = core.defaults()
-  const p: Project = { ...base, items: [], editing: null, ...q, bin: merge(base.bin, q.bin), socket: merge(base.socket, q.socket), wrench: merge(base.wrench, q.wrench), collet: merge(base.collet, q.collet), cutter: merge({ ...base.cutter, ...(q.cutter ? { by_group: false } : {}) }, q.cutter), drawer: { ...base.drawer, ...q.drawer }, foam: { ...fresh.foam, ...q.foam }, box: { ...fresh.box, ...q.box, canister: { ...fresh.box.canister, ...q.box?.canister }, tipout: { ...fresh.box.tipout, ...q.box?.tipout }, case: { ...fresh.box.case, ...q.box?.case } } }
+  const p: Project = { ...base, items: [], editing: null, ...q, bin: merge(base.bin, q.bin), socket: merge(base.socket, q.socket), wrench: merge(base.wrench, q.wrench), collet: merge(base.collet, q.collet), cutter: merge({ ...base.cutter, ...(q.cutter ? { by_group: false } : {}) }, q.cutter), drawer: { ...base.drawer, ...q.drawer }, foam: { ...fresh.foam, ...q.foam }, box: { ...fresh.box, ...q.box, canister: dress(fresh.box.canister, q.box?.canister), tipout: dress(fresh.box.tipout, q.box?.tipout), case: dress(fresh.box.case, q.box?.case) } }
   // Collets are labeled by grip size now, so an old list of series starts over.
   if (Array.isArray(p.collet.sizes) && seriesNamed(p.collet)) { const s = core.tools().find(s => s.id === 'er20-metric')!; p.collet = fromSet(s, p.collet) }
   if (!kinds.some(k => k[0] === p.kind) || !['mm', 'in'].includes(p.unit) || p.printer?.length !== 3 || !p.printer.every(v => v >= 50 && v <= 2000) || !Array.isArray(p.items)) throw damaged
@@ -83,7 +85,7 @@ const keep = async (p: Project) => download('organizer.toolcrib.json', save(p, a
 export function App({ core }: { core: Core }) {
   const [h, act] = useReducer(history, undefined, () => ({ past: [], now: start(core), next: [], tag: '', at: 0 })), p = h.now
   const set = useCallback((next: Project, tag = '') => act({ do: 'set', next, tag }), [])
-  const sets = useMemo(() => core.tools(), [core])
+  const sets = useMemo(() => core.tools(), [core]), looks = useMemo(() => core.samples(), [core])
   const read = useCallback((t: string, u: Unit) => { try { return core.length(t, u) } catch { return null } }, [core])
   const show = useCallback((v: number) => fmt(v, p.unit, p.unit === 'in' ? 3 : 1), [p.unit])
   const [dark, setDark] = useState(() => (localStorage.getItem(KEY + '-theme') ?? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')) === 'dark')
@@ -119,7 +121,7 @@ export function App({ core }: { core: Core }) {
   const land = useRef<string | null>(null)
   const mode = { core, p, set, view, read, show, menu, setMenu, message, setMessage, setDims, onDim, land }
 
-  return <div className={p.kind === 'drawer' ? 'app shelves' : p.kind === 'foam' ? 'app foamy' : 'app'}>
+  return <Looks value={looks}><div className={p.kind === 'drawer' ? 'app shelves' : p.kind === 'foam' ? 'app foamy' : 'app'}>
     <header>
       <span className="logo" role="img" aria-label="ToolCrib Organizer"><svg height="15" viewBox="-4 -5 590 103" dangerouslySetInnerHTML={{ __html: lettering }} /><span>ORGANIZER</span></span>
       <nav aria-label="What to design">{kinds.map(([k, n]) => <button type="button" key={k} title={n} aria-label={n} aria-current={(p.editing ? 'drawer' : p.kind) === k ? 'page' : undefined} onClick={() => { land.current = p.editing; set({ ...p, kind: k, editing: null }); setMessage('') }}><Icon n={k} s={17} /><span>{n}</span></button>)}</nav>
@@ -147,5 +149,5 @@ export function App({ core }: { core: Core }) {
         (k !== 'tools' || p.kind !== 'bin' && p.kind !== 'foam' && p.kind !== 'box') && <button type="button" key={k} className="ib" aria-pressed={opts[k]} aria-label={n} title={n} onClick={() => setOpts({ ...opts, [k]: !opts[k] })}><Icon n={i} /></button>)}
     </div>}
 
-  </div>
+  </div></Looks>
 }
