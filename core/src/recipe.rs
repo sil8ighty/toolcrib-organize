@@ -27,6 +27,14 @@ impl Loop {
             segs: pts[1..].iter().map(|p| Seg::Line(*p)).collect(),
         }
     }
+    pub fn moved(self, by: P2) -> Loop {
+        let m = |p: P2| [p[0] + by[0], p[1] + by[1]];
+        let segs = self.segs.into_iter().map(|s| match s {
+            Seg::Line(p) => Seg::Line(m(p)),
+            Seg::Arc(a, b) => Seg::Arc(m(a), m(b)),
+        });
+        Loop { start: m(self.start), segs: segs.collect() }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -58,6 +66,10 @@ pub enum Node {
         x: f64,
         y: f64,
         secs: Vec<Section>,
+    },
+    /// Straight-sided solid through outlines that match piece for piece.
+    Loft {
+        secs: Vec<(f64, Loop)>,
     },
     /// Upright rounded box whose bottom edge is also rounded.
     Pocket {

@@ -1,4 +1,4 @@
-//! Label text as real curves, from IBM Plex Sans SemiBold (SIL OFL 1.1).
+//! Label text as real curves. The fonts are listed in THIRD-PARTY.md.
 //!
 //! Use a static font here. Variable fonts let strokes cross over themselves,
 //! and a crossed outline makes a solid that ruins everything joined to it.
@@ -6,7 +6,19 @@
 use crate::recipe::{Axis, Loop, Node, P2, Seg, fuse};
 use ttf_parser::{Face, OutlineBuilder};
 
-static FONT: &[u8] = include_bytes!("../assets/IBMPlexSans-SemiBold.ttf");
+/// Bold cuts, because thin strokes don't print. The first is the usual one.
+pub static FONTS: [(&str, &str, &[u8]); 6] = [
+    ("plex", "Plex Sans", include_bytes!("../assets/IBMPlexSans-SemiBold.ttf")),
+    ("roboto", "Roboto", include_bytes!("../assets/Roboto-Bold.ttf")),
+    ("condensed", "Roboto Condensed", include_bytes!("../assets/RobotoCondensed-Bold.ttf")),
+    ("narrow", "Open Sans Condensed", include_bytes!("../assets/OpenSansCondensed-Bold.ttf")),
+    ("slab", "Roboto Slab", include_bytes!("../assets/RobotoSlab-Bold.ttf")),
+    ("mono", "Roboto Mono", include_bytes!("../assets/RobotoMono-Bold.ttf")),
+];
+
+fn bytes(font: &str) -> &'static [u8] {
+    FONTS.iter().find(|f| f.0 == font).unwrap_or(&FONTS[0]).2
+}
 
 struct Outline {
     scale: f64,
@@ -48,7 +60,7 @@ impl OutlineBuilder for Outline {
         l.segs.extend(biarc(a, c, b));
     }
     fn curve_to(&mut self, _: f32, _: f32, _: f32, _: f32, x: f32, y: f32) {
-        self.line_to(x, y); // Plex Sans TTF is TrueType, which has no cubic curves.
+        self.line_to(x, y); // These are TrueType fonts, which have no cubic curves.
     }
     fn close(&mut self) {
         // Drop a closing line that ends where the loop began.
@@ -149,17 +161,17 @@ pub struct Text {
 }
 
 thread_local! {
-    static WIDTHS: std::cell::RefCell<std::collections::HashMap<(String, u64), f64>> = Default::default();
+    static WIDTHS: std::cell::RefCell<std::collections::HashMap<(String, String, u64), f64>> = Default::default();
 }
 
 /// How wide a text is, or 0 when nothing of it prints. Remembered, because
 /// trying out layouts asks for the same few labels thousands of times.
-pub fn width(s: &str, cap: f64) -> f64 {
-    let key = (s.to_string(), cap.to_bits());
+pub fn width(font: &str, s: &str, cap: f64) -> f64 {
+    let key = (font.to_string(), s.to_string(), cap.to_bits());
     if let Some(w) = WIDTHS.with_borrow(|m| m.get(&key).copied()) {
         return w;
     }
-    let w = layout(s, cap).map_or(0.0, |t| t.width);
+    let w = layout(font, s, cap).map_or(0.0, |t| t.width);
     WIDTHS.with_borrow_mut(|m| {
         if m.len() > 2000 {
             m.clear();
@@ -170,8 +182,8 @@ pub fn width(s: &str, cap: f64) -> f64 {
 }
 
 /// Lays out one line with capitals `cap` mm high, centred on the origin.
-pub fn layout(s: &str, cap: f64) -> Option<Text> {
-    let face = Face::parse(FONT, 0).ok()?;
+pub fn layout(font: &str, s: &str, cap: f64) -> Option<Text> {
+    let face = Face::parse(bytes(font), 0).ok()?;
     let scale = cap / face.capital_height()? as f64;
     let mut o = Outline {
         scale,
@@ -226,6 +238,35 @@ impl Text {
     /// Upright text on a level surface, centred at x, y.
     pub fn solid(&self, x: f64, y: f64, z: f64, h: f64) -> Node {
         self.turned(x, y, z, h, 0.0)
+    }
+
+    /// Each letter on its own: its middle along the line, half its width, and
+    /// its curves about that middle and the middle of the capitals.
+    pub fn letters(&self) -> Vec<(f64, f64, Vec<Loop>)> {
+        let all = self.outlines(0.0, 0.0, 0.0);
+        let mut out = vec![];
+        for g in all {
+            let xs = || std::iter::once(g[0].start).chain(g[0].segs.iter().map(end)).map(|p| p[0]);
+            let (lo, hi) = (xs().fold(f64::MAX, f64::min), xs().fold(f64::MIN, f64::max));
+            let mid = (lo + hi) / 2.0;
+            let m = |p: &P2| [p[0] - mid, p[1]];
+            let loops = g
+                .iter()
+                .map(|l| Loop {
+                    start: m(&l.start),
+                    segs: l
+                        .segs
+                        .iter()
+                        .map(|s| match s {
+                            Seg::Line(p) => Seg::Line(m(p)),
+                            Seg::Arc(a, b) => Seg::Arc(m(a), m(b)),
+                        })
+                        .collect(),
+                })
+                .collect();
+            out.push((mid, (hi - lo) / 2.0, loops));
+        }
+        out
     }
 
     /// Its curves in place, one list per letter with the outside first.
@@ -290,10 +331,10 @@ mod tests {
 
     #[test]
     fn digits_have_the_right_holes() {
-        let count = |s| layout(s, 5.0).unwrap().loops.iter().map(|g| g.len() - 1).collect::<Vec<_>>();
+        let count = |s| layout("", s, 5.0).unwrap().loops.iter().map(|g| g.len() - 1).collect::<Vec<_>>();
         assert_eq!(count("8"), [2]);
         assert_eq!(count("10"), [0, 1]);
         assert_eq!(count("9"), [1]);
-        assert!(layout("", 5.0).is_none() && layout(" ", 5.0).is_none());
+        assert!(layout("", "", 5.0).is_none() && layout("", " ", 5.0).is_none());
     }
 }

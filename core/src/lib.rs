@@ -13,9 +13,11 @@ pub mod rails;
 pub mod photo;
 pub mod recipe;
 pub mod rim;
+pub mod shape;
 pub mod sheet;
 pub mod sizing;
 pub mod text;
+pub mod texture;
 pub mod tools;
 pub mod trace;
 pub mod units;
@@ -55,6 +57,9 @@ pub struct Output {
     /// Height of the filament change that starts the colored rim.
     pub rim: Option<f64>,
     pub notes: Vec<Note>,
+    /// Where others like it go beside it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub nest: Vec<boxes::Beside>,
 }
 
 pub fn build(d: &Design) -> Result<Output, String> {
@@ -75,7 +80,7 @@ pub fn build(d: &Design) -> Result<Output, String> {
         }
         Design::Box(b) => {
             let o = b.build()?;
-            return Ok(Output { parts: o.parts, refs: vec![], rows: vec![], size: o.size, reach: o.reach, top: o.size[2], swap: None, rim: None, notes: o.notes });
+            return Ok(Output { parts: o.parts, refs: vec![], rows: vec![], size: o.size, reach: o.reach, top: o.size[2], swap: None, rim: None, notes: o.notes, nest: o.nest });
         }
     };
     let rim = rim.paint(&mut parts, body.0, body.1, &mut notes);
@@ -91,6 +96,7 @@ pub fn build(d: &Design) -> Result<Output, String> {
         swap,
         rim,
         notes,
+        nest: vec![],
     })
 }
 
@@ -106,6 +112,8 @@ enum Request {
         row: usize,
     },
     Defaults,
+    /// Small drawings of every font, texture and outline to pick from.
+    Samples,
     Tools,
     Length {
         text: String,
@@ -271,12 +279,59 @@ enum Seen {
     },
 }
 
+/// SVG path of closed outlines, y down.
+fn drawn<'a>(loops: impl IntoIterator<Item = &'a recipe::Loop>, tall: f64) -> String {
+    use std::fmt::Write;
+    let mut s = String::new();
+    for l in loops {
+        let mut from = l.start;
+        let _ = write!(s, "M{:.2} {:.2}", from[0], tall - from[1]);
+        for q in &l.segs {
+            match q {
+                recipe::Seg::Line(p) => {
+                    let _ = write!(s, "L{:.2} {:.2}", p[0], tall - p[1]);
+                    from = *p;
+                }
+                recipe::Seg::Arc(m, p) => {
+                    // The curve with these ends that passes through the middle point.
+                    let c = [0, 1].map(|k| 2.0 * m[k] - (from[k] + p[k]) / 2.0);
+                    let _ = write!(s, "Q{:.2} {:.2} {:.2} {:.2}", c[0], tall - c[1], p[0], tall - p[1]);
+                    from = *p;
+                }
+            }
+        }
+        s.push('Z');
+    }
+    s
+}
+
+fn samples() -> Value {
+    let fonts: Vec<Value> = text::FONTS
+        .iter()
+        .filter_map(|(id, name, _)| {
+            let t = text::layout(id, name, 10.0)?;
+            let l: Vec<_> = t.outlines(t.width / 2.0, 5.0, 0.0).into_iter().flatten().collect();
+            Some(json!({ "id": id, "name": name, "w": t.width, "d": drawn(&l, 10.0) }))
+        })
+        .collect();
+    let textures: Vec<Value> = texture::KINDS.iter().map(|(id, name)| json!({ "id": id, "name": name, "d": drawn(&texture::swatch(id, 48.0, 30.0), 30.0) })).collect();
+    let outlines: Vec<Value> = shape::KINDS
+        .iter()
+        .map(|(id, name, d)| {
+            let s = shape::Shape::new(id, 30.0, 30.0 * d, 3.0);
+            json!({ "id": id, "name": name, "ratio": d, "d": drawn([&s.outline(0.0)], 0.0) })
+        })
+        .collect();
+    json!({ "fonts": fonts, "textures": textures, "outlines": outlines })
+}
+
 fn handle(input: &[u8]) -> Result<Value, String> {
     let to = |v: Result<Value, serde_json::Error>| v.map_err(|e| e.to_string());
     match serde_json::from_slice(input).map_err(|e| e.to_string())? {
         Request::Build { design } => to(serde_json::to_value(build(&design)?)),
         Request::Most { rack, row } => rack.most(row).map(|n| json!(n)),
         Request::Defaults => Ok(json!({ "bin": bin::Bin::default(), "rack": tools::Rack::default(), "drawer": Drawer::default(), "foam": foam::Foam::default(), "box": boxes::Boxed::default() })),
+        Request::Samples => Ok(samples()),
         Request::Tools => to(serde_json::from_str(TOOLS)),
         Request::Length { text, unit } => units::parse_len(&text, Unit::parse(&unit))
             .map(|v| json!(v))

@@ -126,6 +126,8 @@ pub struct Foam {
     /// Least foam between pockets, or 0 to work it out from their depth.
     pub web: f64,
     pub label_depth: f64,
+    /// Which of the fonts in text.rs its letters use.
+    pub font: String,
     pub tools: Vec<Tool>,
     pub items: Vec<Item>,
     pub labels: Vec<Label>,
@@ -145,6 +147,7 @@ impl Default for Foam {
             bit: 0.0,
             web: 0.0,
             label_depth: 1.0,
+            font: "plex".into(),
             tools: vec![],
             items: vec![],
             labels: vec![],
@@ -387,7 +390,7 @@ impl Foam {
 
         let mut labels = vec![];
         for l in &self.labels {
-            let Some(t) = text::layout(&l.text, l.size.clamp(2.0, 100.0)) else {
+            let Some(t) = text::layout(&self.font, &l.text, l.size.clamp(2.0, 100.0)) else {
                 continue;
             };
             let [x, y] = match &l.of {
@@ -453,7 +456,7 @@ impl Foam {
                 .filter(|l| b.labels.iter().any(|w| w.id == l.id))
                 .filter_map(|l| {
                     let w = b.labels.iter().find(|w| w.id == l.id)?;
-                    Some(text::layout(&l.text, l.size.clamp(2.0, 100.0))?.turned(w.room[0] - cx, w.room[1] - cy, self.h - deep, deep + 1.0, l.turn.to_radians()))
+                    Some(text::layout(&self.font, &l.text, l.size.clamp(2.0, 100.0))?.turned(w.room[0] - cx, w.room[1] - cy, self.h - deep, deep + 1.0, l.turn.to_radians()))
                 })
                 .collect()
         };
@@ -565,7 +568,7 @@ impl Foam {
         let mut all: Vec<Outline> = self.pocket(i, t)?.iter().map(|o| ol::placed(o, i.flip, i.turn, i.x, i.y)).collect();
         let b = limits(&all);
         for l in self.labels.iter().filter(|l| l.of.as_ref() == Some(&i.id)) {
-            if let Some(t) = text::layout(&l.text, l.size.clamp(2.0, 100.0)) {
+            if let Some(t) = text::layout(&self.font, &l.text, l.size.clamp(2.0, 100.0)) {
                 let [x, y] = under(l, &t, b);
                 all.push(ol::placed(&ol::rect(t.width, t.tall, 0.0), false, l.turn, x, y));
             }

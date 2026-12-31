@@ -1,4 +1,4 @@
-import type { Arranged, Bin, Block, Board, Boxed, Design, Drawer, Fit, Foam, FoamItem, Four, Known, Lens, Moved, NewBin, Note, Output, P2, P3, Part, PhotoView, Piece, Plan, Rack, Rect, Spot, Stretch, ToolSet, Traced } from './types.ts'
+import type { Arranged, Bin, Block, Board, Boxed, Design, Drawer, Fit, Foam, FoamItem, Four, Known, Lens, Moved, NewBin, Note, Output, P2, P3, Part, PhotoView, Piece, Plan, Rack, Rect, Samples, Spot, Stretch, ToolSet, Traced } from './types.ts'
 
 interface Exports {
   memory: WebAssembly.Memory
@@ -52,6 +52,8 @@ export class Core {
   /** The most cutters of one row that go in the holder's width and depth. 0 when none do. */
   most(rack: Rack, row: number): number { return this.#call({ cmd: 'most', rack, row }) }
   defaults(): { bin: Bin; rack: Rack; drawer: Drawer; foam: Foam; box: Boxed } { return this.#call({ cmd: 'defaults' }) }
+  /** Fonts, textures and outlines to pick from, drawn small. */
+  samples(): Samples { return this.#call({ cmd: 'samples' }) }
   tools(): ToolSet[] { return this.#call({ cmd: 'tools' }) }
   /** Text such as "3/8", ".375 in" or "9.5mm" as millimetres. */
   length(text: string, unit: 'mm' | 'in'): number { return this.#call({ cmd: 'length', text, unit }) }

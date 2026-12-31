@@ -572,7 +572,7 @@ impl Rack {
         if self.label_style == "none" {
             return (false, 0.0);
         }
-        let width = |i: usize| text::width(self.sizes[i].text(), self.label_size);
+        let width = |i: usize| text::width(&self.font, self.sizes[i].text(), self.label_size);
         let n = self.sizes.len();
         let along = match self.label_turn.as_str() {
             "along" => true,

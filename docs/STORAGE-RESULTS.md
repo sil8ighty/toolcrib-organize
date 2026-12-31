@@ -14,8 +14,16 @@ styling from them is in this app.** The shapes below are our own geometry for th
 | Where | What |
 |---|---|
 | Bin tab | Open front, slide-in label card, grip grooves, slotted lanes with movable labeled plates |
-| Bin tab, "Start from" | Stacking bin, slotted cutter tray, desk tray, pen and tool cup, Gridfinity bin |
+| Bin tab, tiles at the top | Gridfinity bin, parts bin, slotted tray, tray, cup |
 | Boxes tab | Screw-top canister, tip-out bin, hinged case, with a slider that opens each one |
+| Shapes | Round, hexagon, octagon, rectangle, oval, half hexagon and triangle. A tip-out bin is shaped as seen from the front |
+| Neighbors | Shows how several of the same box stand together, half a millimeter apart |
+| Textures | Ribs, bands, diamond, hexagon, bricks, tread and studs on bins and boxes |
+| Text | On all four sides and the lid of a bin, the lid and front of a canister or case, and the front of a tip-out bin |
+| Fonts | Six to choose from, for bins, tool holders, boxes and foam |
+
+Textures are cut into the wall, so the outside size never changes and 0.7 mm of wall stays behind them. They fill
+a side or front in its own shape, with a plain edge around the outline, the finger notch and any text.
 
 ## Checks
 
@@ -29,7 +37,27 @@ styling from them is in this app.** The shapes below are our own geometry for th
 | Bins with open fronts, cards, plates, bins stacked on top | 45 built, 0 faults |
 | All other designs, drawers, tip-up trays, fit max, foam | 116, 223, 1,704, 35, 48, 0 faults |
 
+Shapes, textures, text and fonts (`web/scripts/shapes.ts`, `web/scripts/glyphs.ts`), after the last fixes:
+
+| Check | Preview engine | Both engines |
+|---|---|---|
+| Canister, with its neighbors | 220 built, 0 faults | 14 built, 0 faults |
+| Tip-out bin, with its neighbors | 679 built, 0 faults | 36 built, 0 faults |
+| Case, with its neighbors | 247 built, 0 faults | 9 built, 0 faults |
+| Bins | 130 built, 0 faults | 27 built, 0 faults |
+| Every keyboard character in six fonts | | 564 checked, 0 faults |
+
+The same runs found an older fault, now fixed: a case with large corners could get two latches that ran into each other.
+
 ## Limits
+
+- Hexagons, half hexagons, triangles and rectangles fit together with no gaps beyond the half millimeter.
+  Circles, ovals and octagons leave open spaces.
+- The thread and opening of a canister are round in every shape.
+- Hinges and latches stand out in front and back, so many cases only fit together side by side.
+- Only rectangular tip-out bins have rails that join them.
+- A very fine texture on a large part is made coarser, and a note says so. The exact engine takes up to
+  10 seconds for a texture on a round box.
 
 - Nothing here has been printed. Thread gap (0.3 mm), latch snap (0.3 mm), hinge play and plate fit are
   starting values to confirm on a real printer. Each can be changed, except the hinge play.

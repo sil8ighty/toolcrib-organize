@@ -254,7 +254,7 @@ impl Rack {
     /// flat top one post needs for wrench `i`.
     fn lettering(&self) -> (bool, f64, bool, Vec<f64>) {
         let e = self.tooth_edge().size();
-        let drawn = |r: &crate::sizing::Row| text::layout(r.text(), self.label_size).map_or((0.0, 0.0), |t| (t.width, t.tall));
+        let drawn = |r: &crate::sizing::Row| text::layout(&self.font, r.text(), self.label_size).map_or((0.0, 0.0), |t| (t.width, t.tall));
         let wide: Vec<f64> = self.sizes.iter().map(|r| drawn(r).0).collect();
         // Marks such as "/" stand taller than the digits.
         let high = self.sizes.iter().map(|r| drawn(r).1).fold(self.label_size, f64::max);

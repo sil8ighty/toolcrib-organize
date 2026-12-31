@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import type { Base, Bin, EdgeStyle, Label, P4, Rack, Rim } from './engine/types.ts'
+import type { Base, Bin, EdgeStyle, Label, P4, Rack, Rim, Texture } from './engine/types.ts'
 import { Check, Color, Count, Entry, Length, Pick, Section, type Read } from './fields.tsx'
+import { FontPick, TexturePick } from './looks.tsx'
 import { count, cutters, fmt, joined, rebase, type RackKind, type Unit } from './state.ts'
 
 interface P<T> { value: T; set: (v: T, tag?: string) => void; unit: Unit; read: Read }
@@ -91,6 +92,7 @@ export function BinInside({ value: b, set, unit, read }: P<Bin>) {
         <Check label="Round lane floors" on={b.cradle} set={s('cradle')} hint="Tools roll to the middle" />
         <Length {...L} label="Plate fit" mm={b.plate_fit} set={s('plate_fit')} max={0.5} hint="Gap on each side of a plate" />
         <Length {...L} label="Label height" mm={b.label_size} set={s('label_size')} min={3} max={20} />
+        <FontPick label="Font, all text" value={b.font} set={s('font')} />
         <p className="mut sm">Plates in each lane, front to back, with commas between them. Commas alone make blank plates.</p>
         <div className="labels">{b.cols.map((_, i) => <span className="in" key={i}><small>{i + 1}</small><Entry text label={`Plates in lane ${i + 1}`} placeholder="1/4, 5/16, 3/8" value={b.plates[i] ?? ''} parse={t => t.length <= 400} onDone={t => s('plates')(b.cols.map((_, k) => k === i ? t.trim() : b.plates[k] ?? ''))} /></span>)}</div>
       </>}
@@ -109,6 +111,7 @@ export function BinInside({ value: b, set, unit, read }: P<Bin>) {
         <Count label="Underside, degrees" value={b.tab_angle} set={s('tab_angle')} min={30} max={70} step={5} />
         <Pick label="Text" value={b.label_style === 'none' ? 'raised' : b.label_style} set={s('label_style')} options={styles} />
         <Length {...L} label="Text height" mm={b.label_size} set={s('label_size')} min={3} max={20} />
+        <FontPick label="Font, all text" value={b.font} set={s('font')} />
         <div className="labels">{Array.from({ length: Math.min(n, 60) }, (_, i) => i).filter(i => !inside(i)).map(i => <span className="in" key={i}><small>{i + 1}</small><Entry text label={`Label ${i + 1}`} placeholder="Label" value={b.labels[i] ?? ''} parse={t => t.length <= 40} onDone={t => { const l = Array.from({ length: n }, (_, k) => b.labels[k] ?? ''); l[i] = t.trim(); s('labels')(l) }} /></span>)}</div>
       </>}
     </Section>}
@@ -123,23 +126,10 @@ export function BinHeight({ value: b, set, unit, read }: P<Bin>) {
 }
 
 /** `whole` keeps to whole cells, as a drawer does. `sized` leaves the size to someone else. */
-/** Ready-made starting points. Each keeps the feet's own settings. */
-const starts: [string, string, (b: Bin) => Partial<Bin>][] = [
-  ['open', 'Open-front stacking bin', b => ({ base: { ...b.base, kind: 'grid' }, nx: 2, ny: 3, units: 9, custom_height: false, lip: 'stack', open_front: true, card: true, card_text: 'M4 BOLTS' })],
-  ['slots', 'Slotted tray for cutters', b => ({ base: { ...b.base, kind: 'grid' }, nx: 3, ny: 5, units: 5, custom_height: false, lip: 'none', slots: true, cradle: true, cols: [1, 1, 1], plates: ['1/8, 3/16, 1/4', '5/16, 3/8', '1/2, 5/8'] })],
-  ['tray', 'Desk or drawer tray', b => ({ base: { ...b.base, kind: 'flat' }, width: 200, depth: 70, custom_height: true, height: 25, wall: 2, lip: 'none', grip: true })],
-  ['cup', 'Pen and tool cup', b => ({ base: { ...b.base, kind: 'flat' }, width: 80, depth: 80, custom_height: true, height: 105, wall: 2, lip: 'none', grip: true })],
-  ['grid', 'Gridfinity bin', b => ({ base: { ...b.base, kind: 'grid' }, nx: 2, ny: 1, units: 6, custom_height: false, lip: 'stack', tab: 'full', scoop: true })],
-]
-const plainBin: Partial<Bin> = { cols: [1], rows: [1], merge: [], labels: [], front: '', tab: 'none', scoop: false, slope: 0, open_front: false, front_h: 0, front_run: 0, card: false, card_text: '', grip: false, slots: false, plates: [], vents: false, removable: false, divider_drop: 0, cutouts: [false, false, false, false], lid: 'none', wall: 1.2 }
-const Starts = ({ value: b, set }: { value: Bin; set: (b: Bin) => void }) =>
-  <div className="sec"><label className="f"><span>Start from</span><select value="" onChange={e => { const s = starts.find(s => s[0] === e.target.value); if (s) set({ ...b, ...plainBin, ...s[2](b), base: { ...s[2](b).base!, over: [0, 0, 0, 0] } }) }}><option value="">Choose</option>{starts.map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select></label></div>
-
 export function BinOutside({ value: b, set, unit, read, whole, sized }: P<Bin> & { whole?: boolean; sized?: boolean }) {
-  const s = <K extends keyof Bin>(k: K) => (v: Bin[K]) => set({ ...b, [k]: v }, k), L = { unit, read }, g = b.base.kind === 'grid'
+  const s = <K extends keyof Bin>(k: K) => (v: Bin[K]) => set({ ...b, [k]: v }, k), L = { unit, read }, g = b.base.kind === 'grid', texture: Texture = b.grip && b.texture.kind === 'none' ? { kind: 'ribs', size: 5, depth: 0.5 } : b.texture
   const side = ['Front', 'Back', 'Left', 'Right'], least = whole && !b.base.half ? 1 : 0.5
   return <>
-    {!sized && !whole && <Starts value={b} set={v => set(v)} />}
     {!sized && <Section title="Size" open>
       {g ? <><Count label="Width, cells" value={b.nx} set={s('nx')} min={least} max={20} step={least} /><Count label="Depth, cells" value={b.ny} set={s('ny')} min={least} max={20} step={least} /></>
         : <><Length {...L} label="Width" mm={b.width} set={s('width')} min={15} /><Length {...L} label="Depth" mm={b.depth} set={s('depth')} min={15} /></>}
@@ -151,8 +141,11 @@ export function BinOutside({ value: b, set, unit, read, whole, sized }: P<Bin> &
       <Length {...L} label="Floor thickness" mm={b.floor} set={s('floor')} min={0.4} max={20} />
       <Length {...L} label="Inside corners" mm={b.corner} set={s('corner')} min={0.3} max={3.75} hint="Corner radius" />
       <Check label="Hexagon vents" on={b.vents} set={s('vents')} hint="Openings in the walls that save plastic" />
-      <Check label="Grip grooves" on={b.grip} set={s('grip')} hint="Upright grooves around the outside. They need walls 1.2 mm or thicker" />
       {b.vents && <Length {...L} label="Vent size" mm={b.vent_size} set={s('vent_size')} min={3} max={30} />}
+    </Section>
+    <Section title="Texture" open sum={texture.kind === 'none' ? 'None' : 'On'}>
+      <TexturePick value={texture} set={(t, tag) => set({ ...b, grip: false, texture: t }, tag)} {...L} />
+      {texture.kind !== 'none' && <div className="two">{side.map((n, i) => <Check key={n} label={n} on={b.textured[i]} set={on => s('textured')(b.textured.map((c, k) => k === i ? on : c) as Bin['textured'])} />)}</div>}
     </Section>
     <Section title="Open front" open={b.open_front} sum={b.open_front ? b.card ? 'With a label card' : 'On' : 'Off'}>
       <Check label="Low front, sloped sides" on={b.open_front} set={s('open_front')} hint="Reach in while another bin sits on top" />
@@ -163,9 +156,10 @@ export function BinOutside({ value: b, set, unit, read, whole, sized }: P<Bin> &
         {b.card && <label className="f"><span>Card text</span><span className="in"><Entry text label="Card text" value={b.card_text} placeholder="Blank" parse={t => t.length <= 40} onDone={t => s('card_text')(t.trim())} /></span></label>}
       </>}
     </Section>
-    <Section title="Front text" sum={b.front.trim() || 'None'}>
-      <label className="f"><span>Text</span><span className="in"><Entry text label="Front text" value={b.front} placeholder="None" parse={t => t.length <= 40} onDone={t => s('front')(t.trim())} /></span></label>
-      <Length {...L} label="Text height" mm={b.front_size} set={s('front_size')} min={3} max={60} hint="Cut into the front wall. It shrinks to fit" />
+    <Section title="Text on the sides" open sum={[b.front, ...b.sides].filter(Boolean).join(', ') || 'None'}>
+      {side.map((n, i) => <label className="f" key={n}><span>{n}</span><span className="in"><Entry text label={`${n} text`} value={i ? b.sides[i - 1] : b.front} placeholder="None" parse={t => t.length <= 40} onDone={t => i ? s('sides')(b.sides.map((c, k) => k === i - 1 ? t.trim() : c) as Bin['sides']) : s('front')(t.trim())} /></span></label>)}
+      <Length {...L} label="Text height" mm={b.front_size} set={s('front_size')} min={3} max={60} hint="Cut into the wall. It shrinks to fit" />
+      <FontPick label="Font, all text" value={b.font} set={s('font')} />
     </Section>
     <Edges value={b} set={set} {...L} hint="Thin walls take as much of it as they safely can. The stacking lip keeps its standard shape" />
     <Section title="Finger cutouts" sum={b.cutouts.some(Boolean) ? side.filter((_, i) => b.cutouts[i]).join(', ') : 'None'}>
@@ -178,6 +172,8 @@ export function BinOutside({ value: b, set, unit, read, whole, sized }: P<Bin> &
       <Pick label="Shape" value={b.lip} set={s('lip')} options={[['stack', 'Stacking lip'], ['none', 'Plain']]} />
       <Pick label="Lid" value={b.lid} set={s('lid')} options={[['none', 'None'], ['flat', 'Flat'], ['stack', 'Stackable']]} />
       {b.lid !== 'none' && <Length {...L} label="Lid fit" mm={b.lid_fit} set={s('lid_fit')} min={0.05} max={1} hint="Gap on each side" />}
+      {b.lid !== 'none' && <><label className="f"><span>Text on the lid</span><span className="in"><Entry text label="Text on the lid" value={b.lid_text} placeholder="None" parse={t => t.length <= 40} onDone={t => s('lid_text')(t.trim())} /></span></label>
+        {b.lid_text && <Length {...L} label="Letter height" mm={b.lid_text_size} set={s('lid_text_size')} min={3} max={100} />}</>}
     </Section>
   </>
 }
@@ -245,6 +241,7 @@ export function RackOutside({ kind, value: r, set, unit, read }: P<Rack> & { kin
     <Section title="Labels" sum={r.label_style === 'none' ? 'Off' : 'On'}>
       <Pick label="Style" value={r.label_style} set={s('label_style')} options={[...styles, ['none', 'None']]} />
       {r.label_style !== 'none' && <Length {...L} label="Text height" mm={r.label_size} set={s('label_size')} min={2} max={20} />}
+      {r.label_style !== 'none' && <FontPick value={r.font} set={s('font')} />}
       {!cutter && holes && title}
       {kind === 'wrench' && r.label_style !== 'none' && <Check label="On both rails" on={r.label_back} set={s('label_back')} hint="Prints the sizes at the back too" />}
       {cutter && r.label_style !== 'none' && <Check label="Show the length" on={r.label_len} set={s('label_len')} hint="Adds the length you entered to each size, such as 1/2 x 3" />}
