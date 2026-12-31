@@ -2,19 +2,28 @@ import { useContext, useEffect, useMemo, useState } from 'react'
 import { useBuild } from './build.ts'
 import { stl, threemf } from './engine/files.ts'
 import { prepare, slug, tooBig } from './engine/pack.ts'
-import type { Boxed, OutlineKind, Output, Rect, Shape } from './engine/types.ts'
-import { Check, Count, Entry, Icon, Length, Pick, Section } from './fields.tsx'
+import type { Boxed, OutlineKind, Output, Rect, Shape, Texture } from './engine/types.ts'
+import { Check, Count, Entry, Icon, Length, Section } from './fields.tsx'
 import { FontPick, Looks, OutlinePick, TexturePick } from './looks.tsx'
 import { download, Line, Sheet, type Job, type Mode } from './shared.tsx'
+import { printing } from './state.ts'
 import { ALONE, type Ghost, type Sides } from './viewport.ts'
 
-export const shapes: [Shape, string][] = [['canister', 'Canister'], ['tipout', 'Tip-out bin'], ['case', 'Hinged case']]
-const opens: Record<Shape, string> = { canister: 'Unscrew the lid', tipout: 'Tip the bucket', case: 'Open the latch, then the lid' }
+export const shapes: [Shape, string][] = [['canister', 'Canister'], ['tipout', 'Tip-out bin'], ['case', 'Hinged case'], ['chest', 'Drawer unit']]
+/** Each one as a line drawing. */
+const drawn: Record<Shape, string> = {
+  canister: 'M14 11v15h20v-15M12 4h24v7h-24zM17 4v7M22 4v7M27 4v7M32 4v7',
+  tipout: 'M36 3h-20v24h20zM16 9l-9 4 5 14h4',
+  case: 'M9 15h30v12h-30zM9 15l3-11h28l-1 11M21 15v4h6v-4',
+  chest: 'M10 3h28v24h-28zM10 11h28M10 19h28M21 7h6M21 15h6M21 23h6',
+}
+const opens: Record<Shape, string> = { canister: 'Unscrew the lid', tipout: 'Tip the bucket', case: 'Open the latch, then the lid', chest: 'Slide the drawers' }
 /** What width, depth and height change, with the least and most of each. */
 const sizes: Record<Shape, [string, number, number][]> = {
   canister: [['across', 30, 400], ['depth', 30, 400], ['height', 20, 400]],
   tipout: [['width', 40, 400], ['depth', 40, 400], ['height', 40, 400]],
   case: [['width', 30, 400], ['depth', 30, 400], ['base', 20, 300]],
+  chest: [['nx', 1, 9], ['ny', 1, 9], ['tall', 12, 150]],
 }
 
 /** Shapes each one can have. A tip-out bin is shaped as seen from the front, the others from above. */
@@ -22,14 +31,15 @@ const kinds: Record<Shape, OutlineKind[]> = {
   canister: ['round', 'hexagon', 'octagon', 'rect', 'oval', 'half', 'triangle'],
   tipout: ['rect', 'hexagon', 'octagon', 'round', 'oval'],
   case: ['rect', 'hexagon', 'half', 'octagon', 'round', 'oval'],
+  chest: ['rect'],
 }
 
-/** Boxes that close: a canister, a tip-out bin and a hinged case. */
+/** Boxes that close: a canister, a tip-out bin, a hinged case and a unit of drawers. */
 export function BoxMode({ core, p, set, view, read, show, menu, setMenu, message, setMessage, setDims, onDim }: Mode) {
   const b = p.box, { shape } = b, L = { unit: p.unit, read }
-  const [job, setJob] = useState<Job>(null), [open, setOpen] = useState(0), [near, setNear] = useState(false), { outlines } = useContext(Looks)
+  const [job, setJob] = useState<Job>(null), [open, setOpen] = useState(0), [near, setNear] = useState(false), [side, setSide] = useState<'lid' | 'base'>('lid'), { outlines } = useContext(Looks)
   const put = (next: Partial<Boxed>, tag = '') => { setMessage(''); set({ ...p, box: { ...b, ...next } }, tag) }
-  const part = <K extends 'canister' | 'tipout' | 'case'>(k: K) => <F extends keyof Boxed[K]>(f: F) => (v: Boxed[K][F]) => put({ [k]: { ...b[k], [f]: v } }, `${k}.${String(f)}`)
+  const part = <K extends Shape>(k: K) => <F extends keyof Boxed[K]>(f: F) => (v: Boxed[K][F]) => put({ [k]: { ...b[k], [f]: v } }, `${k}.${String(f)}`)
   const make = (d: Boxed): Output | string => { try { return core.build({ kind: 'box', ...d }) } catch (e) { return (e as Error).message } }
   const built = useMemo(() => make(b), [core, b]) // eslint-disable-line
   const out = typeof built === 'string' ? null : built, { preview, exact, error, solids } = useBuild(out, !!job)
@@ -48,7 +58,7 @@ export function BoxMode({ core, p, set, view, read, show, menu, setMenu, message
   useEffect(() => { setDims(size.map(mm => ({ mm, edit: true }))) }, [size.join()]) // eslint-disable-line
 
   // The second size that makes the outline: seen from the front it's the height.
-  const own = b[shape], round = own.outline === 'round', other = shape === 'tipout' ? 2 : 1
+  const own = b[shape], look = 'outline' in own ? own.outline : 'rect', round = look === 'round', other = shape === 'tipout' ? 2 : 1
   const axes = sizes[shape].map((a, i) => round && i === other ? sizes[shape][0] : a)
   /** Regular proportions for a shape, going by the outside, with walls added to what is kept. */
   const evened = (kind: OutlineKind): Partial<typeof own> => {
@@ -58,13 +68,14 @@ export function BoxMode({ core, p, set, view, read, show, menu, setMenu, message
     return { [a]: +w.toFixed(2), [c]: +d.toFixed(2) }
   }
   const outline = (kind: OutlineKind) => put({ [shape]: { ...own, ...(kind === 'rect' ? {} : evened(kind)), outline: kind } })
-  const across2 = own as unknown as Record<string, number>, even = evened(own.outline) as Record<string, number>
-  const uneven = ['hexagon', 'octagon', 'half', 'triangle'].includes(own.outline) && Object.keys(even).some(k => Math.abs(even[k] - across2[k]) > 0.05)
+  const across2 = own as unknown as Record<string, number>, even = evened(look) as Record<string, number>
+  const uneven = ['hexagon', 'octagon', 'half', 'triangle'].includes(look) && Object.keys(even).some(k => Math.abs(even[k] - across2[k]) > 0.05)
 
   /** The same box with its outside this much bigger. */
   const grown = (by: [number, number, number], step = 0): Boxed => {
     const now = { ...b[shape] } as unknown as Record<string, number>
     axes.forEach(([key, least, most], k) => { if (by[k]) { const v = now[key] + by[k]; now[key] = +Math.min(most, Math.max(least, step ? Math.round(v / step) * step : v)).toFixed(3) } })
+    if (shape === 'chest') { now.nx = b.chest.nx; now.ny = b.chest.ny; now.tall = b.chest.tall; [['nx', 0], ['ny', 1]].forEach(([k, i]) => { now[k] = Math.min(9, Math.max(1, Math.round(now[k] + by[i as 0 | 1] / 42))) }); now.tall = +Math.min(150, Math.max(12, now.tall + by[2] / b.chest.drawers)).toFixed(3) }
     if (round) now[sizes[shape][other][0]] = now[sizes[shape][0][0]]
     return { ...b, [shape]: now }
   }
@@ -110,35 +121,48 @@ export function BoxMode({ core, p, set, view, read, show, menu, setMenu, message
     } catch (e) { setJob({ checks: [{ ok: false, text: (e as Error).message }], ok: false, name: up }) }
   }
 
-  const c = b.canister, t = b.tipout, k = b.case, sc = part('canister'), st = part('tipout'), sk = part('case')
+  const c = b.canister, t = b.tipout, k = b.case, u = b.chest, su = part('chest'), sc = part('canister'), st = part('tipout'), sk = part('case')
   const [first] = sizes[shape][0], wide = (v: number) => put({ [shape]: { ...own, [first]: v, ...(round ? { [sizes[shape][other][0]]: v } : {}) } }, `${shape}.${first}`)
   const mine = <F extends string>(f: F, v: unknown, tag = f as string) => put({ [shape]: { ...own, [f]: v } }, `${shape}.${tag}`)
   const line = (where: string, f: 'text' | 'side', text: string, size: number) => <>
     <label className="f"><span>{where}</span><span className="in"><Entry text label={where} placeholder="None" value={text} parse={t => t.length <= 40} onDone={t => mine(f, t.trim())} /></span></label>
     {text && <Length {...L} label="Letter height" mm={size} set={v => mine(f + '_size', v)} min={3} max={60} />}
   </>
-  const words = <Section title="Text" open sum={[own.text, 'side' in own ? own.side : ''].filter(Boolean).join(', ') || 'None'}>
-    {line(shape === 'tipout' ? 'On the front' : 'On the lid', 'text', own.text, own.text_size)}
+  const words = <Section title="Text" open sum={['text' in own ? own.text : '', 'side' in own ? own.side : ''].filter(Boolean).join(', ') || 'None'}>
+    {'text' in own && line(shape === 'tipout' ? 'On the front' : 'On the lid', 'text', own.text, own.text_size)}
     {'side' in own && line('On the front', 'side', own.side, own.side_size)}
     <FontPick value={own.font} set={id => mine('font', id)} />
   </Section>
-  const surface = <Section title="Texture" open sum={own.texture.kind === 'none' ? 'None' : 'On'}>
-    <TexturePick {...L} value={own.texture} set={(t, tag) => mine('texture', t, tag)} />
-    {shape === 'canister' && (round
-      ? <Pick label="Side of the lid" value={c.grip ? 'grip' : c.lid_texture ? 'texture' : 'plain'} set={v => put({ canister: { ...c, grip: v === 'grip', lid_texture: v === 'texture' } })} options={[['grip', 'Grip grooves'], ['texture', 'Same texture'], ['plain', 'Plain']]} />
-      : own.texture.kind !== 'none' && <Check label="On the lid too" on={c.lid_texture} set={sc('lid_texture')} />)}
+  // What the lid has when it isn't the same as the base. Older canisters could only leave it plain.
+  const lidded = shape === 'canister' ? c : shape === 'case' ? k : null, below = shape === 'canister' ? 'Body' : 'Base', gripped = shape === 'canister' && round && c.grip
+  const lid: Texture | null = !lidded ? null : lidded.lid_look ?? (shape === 'canister' && !c.lid_texture ? { ...own.texture, kind: 'none' } : null)
+  const dressLid = (t: Texture | null, tag = 'lid_look') => put({ [shape]: { ...own, lid_look: t, ...(shape === 'canister' ? { lid_texture: true } : {}) } }, `${shape}.${tag}`)
+  const onLid = !!lid && !gripped && side === 'lid'
+  const surface = <Section title="Texture" open sum={own.texture.kind === 'none' && (lid ?? own.texture).kind === 'none' ? 'None' : 'On'}>
+    {shape === 'canister' && round && <Check label="Grip grooves around the lid" on={c.grip} set={sc('grip')} />}
+    {lidded && !gripped && <>
+      <div className="seg" role="group" aria-label={`Texture of the lid and ${below.toLowerCase()}`}>
+        <button type="button" aria-pressed={!lid} onClick={() => { if (lid) dressLid(null) }}>Matching lid</button>
+        <button type="button" aria-pressed={!!lid} onClick={() => { if (!lid) { dressLid({ ...own.texture }); setSide('lid') } }}>Separate lid</button>
+      </div>
+      {lid && <div className="seg" role="group" aria-label="Part to change">
+        {(['lid', 'base'] as const).map(v => <button type="button" key={v} aria-pressed={side === v} onClick={() => setSide(v)}>{v === 'lid' ? 'Lid' : below}</button>)}
+      </div>}
+    </>}
+    {onLid
+      ? <TexturePick key="lid" {...L} value={lid!} set={(t, tag) => dressLid(t, tag && `lid.${tag}`)} />
+      : <TexturePick key="base" {...L} value={own.texture} set={(t, tag) => mine('texture', t, tag)} />}
   </Section>
-  const form = <Section title={shape === 'tipout' ? 'Shape, from the front' : 'Shape'} open sum={outlines.find(o => o.id === own.outline)?.name}>
-    <OutlinePick value={own.outline} kinds={kinds[shape]} set={outline} />
+  const form = <Section title={shape === 'tipout' ? 'Shape, from the front' : 'Shape'} open sum={outlines.find(o => o.id === look)?.name}>
+    <OutlinePick value={look} kinds={kinds[shape]} set={outline} />
     {uneven && <button type="button" className="btn" title="Makes it a regular shape" onClick={() => put({ [shape]: { ...own, ...even } })}>Make all sides even</button>}
-    {!['round', 'oval'].includes(own.outline) && (shape !== 'tipout' || own.outline !== 'rect') && <Length {...L} label="Corner radius" mm={own.corner} set={v => mine('corner', v)} min={1} max={40} />}
+    {'corner' in own && !['round', 'oval'].includes(look) && (shape !== 'tipout' || look !== 'rect') && <Length {...L} label="Corner radius" mm={own.corner} set={v => mine('corner', v)} min={1} max={40} />}
   </Section>
 
   return <>
     {typeof built === 'string' && <p className="stop" role="alert"><Icon n="warn" />{built}</p>}
     {!preview && out && <p className="stop">{error || 'Loading the geometry engine'}</p>}
     <div className="bar tools">
-      <div className="seg" role="group" aria-label="Kind of box">{shapes.map(([v, n]) => <button type="button" key={v} aria-pressed={shape === v} onClick={() => put({ shape: v })}>{n}</button>)}</div>
       <label className="slide" title={opens[shape]}><span className="vh">{opens[shape]}</span><Icon n="unlid" s={16} /><input type="range" min={0} max={1} step={0.01} value={open} onChange={e => setOpen(+e.target.value)} /></label>
       {!!out?.nest?.length && <button type="button" className="btn" aria-pressed={near} title="See how several fit together. Only one is exported" onClick={() => setNear(!near)}>Neighbors</button>}
     </div>
@@ -146,7 +170,8 @@ export function BoxMode({ core, p, set, view, read, show, menu, setMenu, message
     <aside className="card left" aria-label="Size">
       <h2>{shapes.find(s => s[0] === shape)![1]}</h2>
       <div className="scroll">
-        {form}
+        <div className="sec"><div className="tiles" role="group" aria-label="Kind of box">{shapes.map(([v, n]) => <button type="button" className="line" key={v} aria-pressed={shape === v} onClick={() => put({ shape: v })}><svg viewBox="0 0 48 30"><path d={drawn[v]} /></svg><span>{n}</span></button>)}</div></div>
+        {shape !== 'chest' && form}
         {shape === 'canister' && <>
           <Section title="Size" open>
             <Length {...L} label={round ? 'Diameter' : 'Width'} mm={c.across} set={wide} min={30} max={400} hint="Outside. Lids fit every canister with the same shape, size, walls and thread" />
@@ -183,6 +208,23 @@ export function BoxMode({ core, p, set, view, read, show, menu, setMenu, message
             <Count label="Front to back" value={k.rows} set={sk('rows')} min={1} max={12} />
           </Section>
         </>}
+        {shape === 'chest' && <>
+          <Section title="Size" open>
+            <Count label="Width, cells" value={u.nx} set={su('nx')} min={1} max={9} />
+            <Count label="Depth, cells" value={u.ny} set={su('ny')} min={1} max={9} />
+          </Section>
+          <Section title="Drawers" open>
+            <Count label="How many" value={u.drawers} set={su('drawers')} min={1} max={10} />
+            <Length {...L} label="Height of each" mm={u.tall} set={su('tall')} min={12} max={150} />
+            <Count label="Compartments across" value={u.cols} set={su('cols')} min={1} max={12} />
+            <Count label="Front to back" value={u.rows} set={su('rows')} min={1} max={12} />
+          </Section>
+          <Section title="Labels, from the top" open>
+            <div className="labels">{Array.from({ length: u.drawers }, (_, i) => <span className="in" key={i}><small>{i + 1}</small><Entry text label={`Label on drawer ${i + 1}`} placeholder="Label" value={u.labels[i] ?? ''} parse={t => t.length <= 40} onDone={t => su('labels')(Array.from({ length: u.drawers }, (_, k) => k === i ? t.trim() : u.labels[k] ?? ''))} /></span>)}</div>
+            <Length {...L} label="Letter height" mm={u.text_size} set={su('text_size')} min={3} max={40} hint="Cut into the front. It shrinks to fit" />
+            <FontPick value={u.font} set={su('font')} />
+          </Section>
+        </>}
       </div>
     </aside>
 
@@ -190,7 +232,7 @@ export function BoxMode({ core, p, set, view, read, show, menu, setMenu, message
       <h2>Details</h2>
       <div className="scroll">
         {surface}
-        {words}
+        {shape !== 'chest' && words}
         {shape === 'canister' && <>
           <Section title="Thread" open>
             <Length {...L} label="Pitch" mm={c.pitch} set={sc('pitch')} min={2.5} max={6} hint="How far one turn lifts the lid" />
@@ -198,6 +240,12 @@ export function BoxMode({ core, p, set, view, read, show, menu, setMenu, message
             <Length {...L} label="Gasket thickness" mm={c.gasket} set={sc('gasket')} max={4} auto="None" />
           </Section>
         </>}
+        {shape === 'chest' && <Section title="Stacking and walls" open>
+          <Check label="Lip on top" on={u.lip} set={su('lip')} hint="A Gridfinity bin or tray of the same size stacks on it" />
+          <Check label="Gridfinity feet" on={u.feet} set={su('feet')} hint="Without them the housing prints on its back" />
+          {u.feet && <Check label="Magnet holes" on={u.magnets} set={su('magnets')} />}
+          <Length {...L} label="Wall" mm={u.wall} set={su('wall')} min={1.6} max={5} />
+        </Section>}
         {shape === 'tipout' && <>
           <Section title="Mounting" open>
             {t.outline === 'rect' && <Check label="Rails to stack and join" on={t.join} set={st('join')} hint="Rails underneath slide into the roof of the one below" />}
@@ -230,6 +278,6 @@ export function BoxMode({ core, p, set, view, read, show, menu, setMenu, message
     </footer>
 
     {menu && <Sheet options={[['3mf', '3MF', 'For 3D printing, every part laid flat'], ['step', 'STEP', 'Solid model for CAD'], ['stl', 'STL', 'One file for each part']]} ready={fresh && !error} run={k => void exportAs(k)} job={job}
-      close={() => setMenu(false)} printer={p.printer} setPrinter={(printer, t) => set({ ...p, printer }, t)} {...L} />}
+      close={() => setMenu(false)} printer={p.printer} setPrinter={(printer, t) => set(printing(p, printer), t)} {...L} />}
   </>
 }

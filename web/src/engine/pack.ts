@@ -2,7 +2,7 @@
 import { strToU8, zipSync } from 'fflate'
 import type { Exported } from './exact.worker.ts'
 import type { Assembled } from './solid.ts'
-import { bounds, lay, rides, stl, threemf, together, verify, type Check, type Plain, type Printed } from './files.ts'
+import { bounds, grouped, lay, rides, stl, threemf, together, verify, type Check, type Plain, type Printed } from './files.ts'
 import type { P3, Part, Shown } from './types.ts'
 import { exacter, mesher } from './workers.ts'
 
@@ -15,9 +15,9 @@ export async function prepare(parts: Part[], flipLid: boolean): Promise<Checked>
   const checks = verify(parts, e, print.map(x => x.check))
   const items: Ready[] = parts.map((q, i) => ({ name: q.name, role: q.role, count: q.count, color: q.color, mesh: lay(print[i].mesh, q, flipLid) }))
   // A colored rim or label must keep its place on the body.
-  const drop = bounds(print[0].mesh.positions).lo[2]
+  let drop = 0
   items.forEach((item, k) => {
-    if (!k || !rides(item.role)) return
+    if (!k || !rides(item.role)) { drop = bounds(print[k].mesh.positions).lo[2]; return }
     const q = new Float32Array(print[k].mesh.positions)
     for (let i = 2; i < q.length; i += 3) q[i] -= drop
     item.mesh = { positions: q, indices: print[k].mesh.indices }
@@ -84,9 +84,10 @@ async function assemble(used: Used[], say: (t: string) => void) {
 /** Every printed part that is too big for the printer, and by how much. */
 export function tooBig(shown: Shown[], printer: P3, flipLid: boolean, show: (mm: number) => string): string[] {
   const [X, Y, Z] = printer
-  const rim = shown.find(s => s.role === 'rim')
+  const rims = new Map(grouped(shown).map(g => [g[0], g.find(s => s.role === 'rim')]))
   return shown.filter(s => s.role !== 'tool' && !rides(s.role)).flatMap(s => {
     const { lo, hi } = bounds(lay(s.mesh, s, flipLid).positions)
+    const rim = rims.get(s)
     if (rim && s.role === 'print') hi[2] = Math.max(hi[2], bounds(rim.mesh.positions).hi[2] - bounds(s.mesh.positions).lo[2])
     const [a, b, c] = [0, 1, 2].map(i => hi[i] - lo[i])
     const over = [[Math.max(a, b) - Math.max(X, Y), 'too long'], [Math.min(a, b) - Math.min(X, Y), 'too wide'], [c - Z, 'too tall']] as const

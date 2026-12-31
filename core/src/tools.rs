@@ -9,6 +9,7 @@ use crate::rails::channel;
 use crate::recipe::*;
 use crate::rim::Rim;
 use crate::sizing::{Cell, Row, Source, nominal, resolve};
+use crate::split::{self, PAD};
 use crate::text;
 use crate::units::{INCH, Unit, both, trim};
 use serde::{Deserialize, Serialize};
@@ -104,6 +105,24 @@ pub struct Rack {
     /// Least length of a rail along the wrenches. 0 suits the labels.
     pub rail: f64,
 
+    /// Print a holder longer than `bed` in pieces.
+    pub split: bool,
+    /// The printer's width and depth.
+    pub bed: [f64; 2],
+    /// Tools in "blocks": the most in one block. 0 takes as many as fit.
+    pub each: usize,
+    /// Hand tools: turn every other one round, so handles lie beside shafts.
+    pub nest: bool,
+    /// Hand tools: a channel across the tray to get fingers under them.
+    pub trough: bool,
+
+    /// Slanted racks: thickness, height and depth of each divider, and
+    /// whether it has a round notch to reach in through.
+    pub fin: f64,
+    pub fin_h: f64,
+    pub fin_d: f64,
+    pub notch: bool,
+
     /// The group each tool belongs to, once quantities are written out.
     #[serde(skip)]
     pub(crate) group: Vec<usize>,
@@ -163,6 +182,15 @@ impl Default for Rack {
             ends: "combo".into(),
             label_back: false,
             rail: 0.0,
+            split: false,
+            bed: [256.0, 256.0],
+            each: 0,
+            nest: true,
+            trough: true,
+            fin: 3.0,
+            fin_h: 60.0,
+            fin_d: 90.0,
+            notch: true,
             group: vec![],
             sizing: false,
             rim: Rim::default(),
@@ -311,6 +339,41 @@ impl Rack {
         Ok((nom, cols))
     }
 
+    /// Measurements of tools that go by name, not size. Each is what the user
+    /// typed, or what is typical for its kind.
+    pub(crate) fn named_table(&self, dims: &[(&'static str, Guess)]) -> Result<(Vec<f64>, Columns), String> {
+        if self.sizes.is_empty() {
+            return Err("Add at least one tool.".into());
+        }
+        if self.sizes.len() > 200 {
+            return Err("One organizer holds up to 200 tools.".into());
+        }
+        let mut cols = Columns::new();
+        for (dim, guess) in dims {
+            let col: Vec<Cell> = (0..self.sizes.len())
+                .map(|i| match self.sizes[i].pins.get(*dim) {
+                    Some(p) => Cell {
+                        v: p.v,
+                        s: if p.published { Source::Published } else { Source::Measured },
+                    },
+                    None => Cell {
+                        v: guess(i, &cols),
+                        s: Source::Estimated,
+                    },
+                })
+                .collect();
+            if let Some(i) = col.iter().position(|c| !(c.v > 0.0 && c.v < 2000.0)) {
+                return Err(format!(
+                    "{} has a measurement of {} mm, which can't be right.",
+                    self.sizes[i].text(),
+                    trim(col[i].v, 2)
+                ));
+            }
+            cols.insert(dim, col);
+        }
+        Ok(((0..self.sizes.len()).map(|i| i as f64).collect(), cols))
+    }
+
     pub(crate) fn resolved(&self, nom: &[f64], cols: &Columns) -> Vec<Resolved> {
         (0..nom.len())
             .map(|i| Resolved {
@@ -397,7 +460,7 @@ impl Rack {
     }
 
     /// The same for tools that are usually kept one of each.
-    fn several(&self, make: fn(&Rack) -> Result<Out, String>) -> Result<Out, String> {
+    pub(crate) fn several(&self, make: fn(&Rack) -> Result<Out, String>) -> Result<Out, String> {
         if self.sizes.iter().all(|r| r.count() < 2) {
             return make(self);
         }
@@ -428,7 +491,11 @@ impl Rack {
             let (mut lo, mut hi) = (1, most);
             while lo < hi {
                 let mid = (lo + hi) / 2;
-                if at(mid, true)?.size[0] - ex <= self.width + slack { hi = mid } else { lo = mid + 1 }
+                if at(mid, true)?.size[0] - ex <= self.width + slack {
+                    hi = mid
+                } else {
+                    lo = mid + 1
+                }
             }
             let o = at(lo, self.sizing)?;
             if o.size[1] > 1000.0 {
@@ -440,8 +507,10 @@ impl Rack {
         };
         for (k, ask, over, what) in [(0, self.width, ex, "wide"), (1, self.depth, ey, "deep")] {
             if asked(ask) && o.size[k] - over > ask + 0.5 {
-                o.notes
-                    .push(info(format!("These tools need a holder {} {what}, more than you asked for.", both(o.size[k]))));
+                o.notes.push(info(format!(
+                    "These tools need a holder {} {what}, more than you asked for.",
+                    both(o.size[k])
+                )));
             }
         }
         Ok(o)
@@ -632,88 +701,110 @@ impl Rack {
         let edge = 3f64.max(2.0 * e.size() + 0.8);
         let line_w = |l: &[usize]| l.iter().map(|i| cell(*i)).sum::<f64>() + gap * (l.len() - 1) as f64;
         let line_d = |l: &[usize]| l.iter().map(|i| hole(*i)).fold(0.0, f64::max);
-        let w0 = lines.iter().map(|l| line_w(l)).fold(0.0, f64::max) + 2.0 * edge;
         let (head, title) = self.heading();
         let d0 = lines.iter().map(|l| line_d(l) + strip).sum::<f64>() + gap * (lines.len() - 1) as f64 + 2.0 * edge + head;
-        let (w, d, nx, ny) = self.outline(w0.max(20.0), d0.max(20.0));
+        let need = |k: usize, a: usize, b: usize| (line_w(&lines[k][a..b]) + 2.0 * edge).max(20.0);
+        let all = self.pieces(&lines, &need, d0.max(20.0), PAD);
+        let (w, d) = (all.w, all.d);
         if self.sizing {
             return Out::sized(w, d);
         }
-        let (mut feet, holes) = self.base.build(nx, ny, &mut notes);
         let deep = (0..n).map(seat).fold(0.0, f64::max);
         let under = if self.hold_magnet { self.base.magnet_h + 0.8 } else { 0.0 };
         let floor = if self.base.grid() { 7.0 } else { 1.6 } + under;
         let z0 = self.base.z0();
         // Spread any spare depth evenly between the lines.
         let spare = (d - d0) / (lines.len() + 1) as f64;
-        let (mut y, mut tools, mut refs, mut labels) = (-d / 2.0 + edge + spare + head, vec![], vec![], vec![]);
-        if head > 0.0 {
-            labels.push(Tag {
-                text: title,
-                x: 0.0,
-                y: (y - edge - head + 2.0 * e.size() + 0.4 + y) / 2.0,
-                z: floor + deep,
-                room: w - 2.0 * edge,
-                turn: 0.0,
-                size: self.title_size(),
-            });
-        }
+        let (ys, link) = (split::spots(d), ((floor + deep) * 0.6).clamp(2.4, 6.0));
+        let at = if self.base.grid() { vec![] } else { split::joints(&all, &ys) };
+        self.say_split(&all, at.len(), &mut notes);
+        let (mut made, mut refs, mut heights) = (vec![], vec![], vec![]);
         let drain = self.drain && !self.hold_magnet;
         if self.drain && self.hold_magnet {
             notes.push(info("There are no drain holes, because the magnets take their place."));
         }
-        let mut stairs = vec![];
-        for (k, l) in lines.iter().enumerate() {
-            let top = floor + deep + self.step * k as f64;
-            let ld = line_d(l);
-            if k == 0 || self.step > 0.0 {
-                stairs.push((y - gap / 2.0, top));
-            }
-            let cy = y + strip + ld / 2.0;
-            // Share spare width between the tools of a full line.
-            let spread = if self.width > 0.0 {
-                ((w - 2.0 * edge - line_w(l)) / l.len() as f64).max(0.0)
-            } else {
-                0.0
-            };
-            let mut x = -(line_w(l) + spread * (l.len() - 1) as f64) / 2.0;
-            let mut at = vec![];
-            for &i in l {
-                let cx = x + cell(i) / 2.0;
-                let z = top - seat(i);
-                tools.push(opening(cx, cy, z, top, &|h| pocket(i, h), mouth));
-                if drain {
-                    tools.push(cyl(cx, cy, -1.0, (self.drain_d.clamp(1.0, 20.0) / 2.0).min(pocket(i, 0.0) * 0.7), z + 1.3));
-                }
-                if self.hold_magnet && hole(i) > self.base.magnet_d {
-                    tools.push(cyl(
-                        cx,
-                        cy,
-                        z - self.base.magnet_h,
-                        self.base.magnet_d / 2.0,
-                        self.base.magnet_h + 0.2,
-                    ));
-                }
-                refs.push(Reference {
-                    name: format!("{name} {}", self.sizes[i].size),
-                    row: i,
-                    node: tool(i, cx, cy, z + EPS),
+        for (p, piece) in all.list.iter().enumerate() {
+            let w = piece.w;
+            let (mut feet, mut holes) = piece.base.build(piece.nx, all.ny, &mut notes);
+            let (mut y, mut tools, mut labels) = (-d / 2.0 + edge + spare + head, vec![], vec![]);
+            if head > 0.0 && p == 0 {
+                labels.push(Tag {
+                    text: title.clone(),
+                    x: 0.0,
+                    y: (y - edge - head + 2.0 * e.size() + 0.4 + y) / 2.0,
+                    z: floor + deep,
+                    room: w - 2.0 * edge,
+                    turn: 0.0,
+                    size: self.title_size(),
                 });
-                at.push(cx);
-                x += cell(i) + gap + spread;
             }
-            labels.extend(self.numbers(l, &at, y + nose + 1.2 + tall / 2.0, top, along, tall, &|i| cell(i) + gap));
-            y += strip + ld + gap + spare;
+            let mut stairs = vec![];
+            for (k, l) in lines.iter().enumerate() {
+                let top = floor + deep + self.step * k as f64;
+                let ld = line_d(l);
+                if k == 0 || self.step > 0.0 {
+                    stairs.push((y - gap / 2.0, top));
+                }
+                let cy = y + strip + ld / 2.0;
+                let l = &l[piece.runs[k].0..piece.runs[k].1];
+                if l.is_empty() {
+                    y += strip + ld + gap + spare;
+                    continue;
+                }
+                // Share spare width between the tools of a full line.
+                let spread = if self.width > 0.0 {
+                    ((w - 2.0 * edge - 2.0 * piece.shift.abs() - line_w(l)) / l.len() as f64).max(0.0)
+                } else {
+                    0.0
+                };
+                let mut x = piece.shift - (line_w(l) + spread * (l.len() - 1) as f64) / 2.0;
+                let mut at = vec![];
+                for &i in l {
+                    let cx = x + cell(i) / 2.0;
+                    let z = top - seat(i);
+                    tools.push(opening(cx, cy, z, top, &|h| pocket(i, h), mouth));
+                    if drain {
+                        tools.push(cyl(
+                            cx,
+                            cy,
+                            -1.0,
+                            (self.drain_d.clamp(1.0, 20.0) / 2.0).min(pocket(i, 0.0) * 0.7),
+                            z + 1.3,
+                        ));
+                    }
+                    if self.hold_magnet && hole(i) > self.base.magnet_d {
+                        tools.push(cyl(
+                            cx,
+                            cy,
+                            z - self.base.magnet_h,
+                            self.base.magnet_d / 2.0,
+                            self.base.magnet_h + 0.2,
+                        ));
+                    }
+                    refs.push(Reference {
+                        name: format!("{name} {}", self.sizes[i].size),
+                        row: i,
+                        node: tool(i, piece.x + cx, cy, z + EPS),
+                    });
+                    at.push(cx);
+                    x += cell(i) + gap + spread;
+                }
+                labels.extend(self.numbers(l, &at, y + nose + 1.2 + tall / 2.0, top, along, tall, &|i| cell(i) + gap));
+                y += strip + ld + gap + spare;
+            }
+            if !self.base.grid() {
+                holes.extend(split::sockets(&all, p, &ys, link + 0.3));
+            }
+            feet.extend(self.block(w, d, &stairs, z0));
+            tools.extend(holes);
+            let labels = self.fitting(labels, &mut notes);
+            heights.extend(labels.iter().map(|t| t.z));
+            made.push((piece.x, format!("Piece {}", p + 1), cut(fuse(feet), tools), labels));
         }
         if self.hold_magnet && (0..n).any(|i| hole(i) <= self.base.magnet_d) {
             notes.push(info("The smallest pockets are too narrow for a magnet."));
         }
         let top = floor + deep + self.step * (lines.len() - 1) as f64;
-        feet.extend(self.block(w, d, &stairs, z0));
-        tools.extend(holes);
-        let body = cut(fuse(feet), tools);
-        let labels = self.fitting(labels, &mut notes);
-        let heights: Vec<f64> = labels.iter().map(|t| t.z).collect();
         let swap = swaps(&self.label_style, &heights, top, &mut notes);
         if swap.is_none() && self.height(0.0, &heights) > 0.0 && lines.len() > 1 {
             notes.push(info(format!(
@@ -721,7 +812,8 @@ impl Rack {
                 lines.len()
             )));
         }
-        let parts = self.finish(body, labels, &mut notes);
+        let mut parts = self.pieced(made, &mut notes);
+        parts.extend(split::links(&at, link));
         let rows = self.resolved(&nom, &cols);
         Out {
             parts,
@@ -787,6 +879,9 @@ impl Rack {
             );
             notes.push(Note { level: "warn", text, rows });
         }
+        if self.hold == "down" {
+            return Ok(self.laid(nom, cols, notes));
+        }
         let (text, rows) = named(
             &self.sizes,
             "Pocket is deeper than half the socket, so it may be hard to grip: ",
@@ -807,7 +902,7 @@ impl Rack {
     /// The published ends and length are exact. Where the step sits between the
     /// two ends is not published, so it is drawn at mid-length.
     #[allow(clippy::too_many_arguments)]
-    fn socket(&self, x: f64, y: f64, z: f64, size: f64, od: f64, dod: f64, len: f64, bolt: f64) -> Node {
+    pub(crate) fn socket(&self, x: f64, y: f64, z: f64, size: f64, od: f64, dod: f64, len: f64, bolt: f64) -> Node {
         let (r1, r2) = (dod / 2.0, od / 2.0); // drive end at the bottom
         let ch = 0.5f64.min(r1 * 0.1);
         let mut p: Vec<P2> = vec![[0.0, 0.0], [r1 - ch, 0.0], [r1, ch]];
@@ -909,7 +1004,9 @@ impl Rack {
             ("head_w", &|i, _| if boxed { nom0[i] * 1.5 + 0.5 } else { nom0[i] * 2.06 + 1.0 }),
             ("head_t", &|i, _| (nom0[i] * 0.36 + 2.2) * if boxed { 1.25 } else { 1.0 }),
             ("box_t", &|i, c: &Columns| c["head_t"][i].v * if open || boxed { 1.0 } else { 1.25 }),
-            ("box_od", &|i, c: &Columns| if open || boxed { c["head_w"][i].v } else { nom0[i] * 1.5 + 0.5 }),
+            ("box_od", &|i, c: &Columns| {
+                if open || boxed { c["head_w"][i].v } else { nom0[i] * 1.5 + 0.5 }
+            }),
             ("shank_w", &|i, c: &Columns| c["head_w"][i].v * 0.42),
         ])?;
         let v = |k: &str, i: usize| cols[k][i].v;
@@ -928,60 +1025,77 @@ impl Rack {
             }
         }
         let plate = if self.base.grid() { 7.0 } else { 2.4 };
+        if self.hold == "blocks" {
+            return self.wrench_blocks(nom, cols, plate, notes);
+        }
         let lay = self.lay_wrenches(&nom, &v, plate, &mut notes)?;
-        let (w, d, top) = (lay.w, lay.d, lay.top);
-        let (mut feet, mut cuts) = self.base.build(lay.nx, lay.ny, &mut notes);
+        let (all, top) = (&lay.all, lay.top);
+        let (w, d) = (all.w, all.d);
+        if self.sizing {
+            return Ok(Out::sized(w, d));
+        }
         let (z0, e) = (self.base.z0(), self.edges());
-        feet.push(if self.base.grid() {
-            capped(0.0, 0.0, w, d, 3.75, z0, plate, e.most(1.2))
-        } else {
-            standing(w, d, 3.75, plate, e.most(1.2), 0.6)
-        });
-        let (mut refs, mut labels) = (vec![], vec![]);
         let tooth = self.tooth_edge();
-        for l in &lay.lines {
-            for on in [-1.0, 1.0] {
-                feet.push(capped(
-                    (l.left + l.right) / 2.0,
-                    l.y + on * l.out,
-                    l.right - l.left,
-                    lay.rail,
-                    tooth.size() + 1.0,
-                    plate - 0.5,
-                    top,
-                    tooth,
-                ));
-            }
-            let run = l.out + lay.rail / 2.0 + 0.5;
-            for s in &l.seats {
-                cuts.push(prism(Axis::Y, l.y - run, 2.0 * run, channel(s, top, tooth)));
-                let item = self.wrench(0.0, 0.0, 0.0, nom[s.i], &|k| v(k, s.i));
-                let (sin, cos) = s.a.sin_cos();
-                refs.push(Reference {
-                    name: format!("Wrench {}", self.sizes[s.i].size),
-                    row: s.i,
-                    node: Node::Place {
-                        item: Box::new(item),
-                        m: [cos, 0.0, sin, s.x, 0.0, 1.0, 0.0, l.y, -sin, 0.0, cos, s.z],
-                    },
-                });
-                for on in if self.label_back { vec![-1.0, 1.0] } else { vec![-1.0] } {
-                    labels.push(Tag {
-                        text: self.sizes[s.i].text().to_string(),
-                        x: s.tag,
-                        y: l.y + on * l.out,
-                        z: top,
-                        room: lay.room,
-                        turn: if lay.along { std::f64::consts::FRAC_PI_2 } else { 0.0 },
-                        size: self.label_size,
-                    });
+        // Links lie between the rails, level with the plate.
+        let ys: Vec<f64> = lay.lines[0]
+            .iter()
+            .flat_map(|l| {
+                let free = l.out - lay.rail / 2.0 - 6.0;
+                if free > 6.0 { vec![l.y - free, l.y + free] } else { vec![l.y] }
+            })
+            .collect();
+        let at = if self.base.grid() { vec![] } else { split::joints(all, &ys) };
+        self.say_split(all, at.len(), &mut notes);
+        let (mut made, mut refs, mut heights) = (vec![], vec![], vec![]);
+        for (p, piece) in all.list.iter().enumerate() {
+            let w = piece.w;
+            let (mut feet, mut cuts) = piece.base.build(piece.nx, all.ny, &mut notes);
+            feet.push(if self.base.grid() {
+                capped(0.0, 0.0, w, d, 3.75, z0, plate, e.most(1.2))
+            } else {
+                cuts.extend(split::sockets(all, p, &ys, plate + 1.0));
+                standing(w, d, 3.75, plate, e.most(1.2), 0.6)
+            });
+            let mut labels = vec![];
+            for l in &lay.lines[p] {
+                for on in [-1.0, 1.0] {
+                    feet.push(capped(
+                        (l.left + l.right) / 2.0,
+                        l.y + on * l.out,
+                        l.right - l.left,
+                        lay.rail,
+                        tooth.size() + 1.0,
+                        plate - 0.5,
+                        top,
+                        tooth,
+                    ));
+                }
+                let run = l.out + lay.rail / 2.0 + 0.5;
+                for s in &l.seats {
+                    cuts.push(prism(Axis::Y, l.y - run, 2.0 * run, channel(s, top, tooth)));
+                    refs.push(self.wrench_at(s, piece.x, l.y, nom[s.i], &|k| v(k, s.i)));
+                    for on in if self.label_back { vec![-1.0, 1.0] } else { vec![-1.0] } {
+                        labels.push(Tag {
+                            text: self.sizes[s.i].text().to_string(),
+                            x: s.tag,
+                            y: l.y + on * l.out,
+                            z: top,
+                            room: lay.room,
+                            turn: if lay.along { std::f64::consts::FRAC_PI_2 } else { 0.0 },
+                            size: self.label_size,
+                        });
+                    }
                 }
             }
+            let labels = self.fitting(labels, &mut notes);
+            heights.extend(labels.iter().map(|t| t.z));
+            made.push((piece.x, format!("Piece {}", p + 1), cut(fuse(feet), cuts), labels));
         }
         let long = |i: &crate::rails::Seat| v("length", i.i) / 2.0;
         let reach = |on: f64| {
             lay.lines
                 .iter()
+                .flatten()
                 .flat_map(|l| l.seats.iter().map(move |s| on * l.y + long(s)))
                 .fold(d / 2.0, f64::max)
         };
@@ -995,11 +1109,9 @@ impl Rack {
             String::new()
         };
         notes.push(info(format!("Needs {} of height{ends}.", both((lay.tall * 10.0).ceil() / 10.0))));
-        let labels = self.fitting(labels, &mut notes);
-        let heights: Vec<f64> = labels.iter().map(|t| t.z).collect();
         let swap = swaps(&self.label_style, &heights, top, &mut notes);
-        let body = cut(fuse(feet), cuts);
-        let parts = self.finish(body, labels, &mut notes);
+        let mut parts = self.pieced(made, &mut notes);
+        parts.extend(split::links(&at, plate));
         let rows = self.resolved(&nom, &cols);
         Ok(Out {
             parts,
@@ -1011,6 +1123,19 @@ impl Rack {
             swap,
             tall: Some(lay.tall),
         })
+    }
+
+    /// Wrench `s` in its place on a piece whose middle is at `x`.
+    pub(crate) fn wrench_at(&self, s: &crate::rails::Seat, x: f64, y: f64, size: f64, v: &dyn Fn(&str) -> f64) -> Reference {
+        let (sin, cos) = s.a.sin_cos();
+        Reference {
+            name: format!("Wrench {}", self.sizes[s.i].size),
+            row: s.i,
+            node: Node::Place {
+                item: Box::new(self.wrench(0.0, 0.0, 0.0, size, v)),
+                m: [cos, 0.0, sin, x + s.x, 0.0, 1.0, 0.0, y, -sin, 0.0, cos, s.z],
+            },
+        }
     }
 
     /// Wrench on edge along Y. A combination wrench has its open end at the front. Length, open
@@ -1093,6 +1218,12 @@ fn opening(x: f64, y: f64, z: f64, top: f64, r: &dyn Fn(f64) -> f64, rim: Edge) 
 }
 
 impl Node {
+    pub(crate) fn across(self, x: f64) -> Node {
+        Node::At {
+            item: Box::new(self),
+            at: vec![[x, 0.0, 0.0]],
+        }
+    }
     fn raise(self, z: f64) -> Node {
         Node::At {
             item: Box::new(self),
@@ -1164,7 +1295,15 @@ mod tests {
         for style in ["raised", "top", "engraved"] {
             let mut r = set("10-13");
             r.label_style = style.into();
-            let tag = |z: f64, room: f64| Tag { text: "10".into(), x: 0.0, y: 0.0, z, size: 5.0, room, turn: 0.0 };
+            let tag = |z: f64, room: f64| Tag {
+                text: "10".into(),
+                x: 0.0,
+                y: 0.0,
+                z,
+                size: 5.0,
+                room,
+                turn: 0.0,
+            };
             let z = |tags| {
                 let kept = r.fitting(tags, &mut vec![]);
                 r.height(20.0, &kept.iter().map(|t| t.z).collect::<Vec<_>>())

@@ -42,8 +42,17 @@ export function lay(m: Plain, part: { role: string; bed?: number[] }, flip: bool
   return { positions: p, indices: m.indices }
 }
 
+/** Each body followed by what stands on it, in its own group. */
+export function grouped<T extends { role: string }>(items: T[]): T[][] {
+  const out: T[][] = []
+  for (const i of items) if (rides(i.role) && out.length) out.at(-1)!.push(i); else out.push([i])
+  return out
+}
+
 /** Puts raised labels in the same file as the body they stand on. */
-export function together<T extends { role: string; mesh: Plain }>(items: T[]): T[] {
+export const together = <T extends { role: string; mesh: Plain }>(items: T[]): T[] => grouped(items).flatMap(joinedLabel)
+
+function joinedLabel<T extends { role: string; mesh: Plain }>(items: T[]): T[] {
   const label = items.find(i => i.role === 'label'), body = items[0]
   if (!label || body === label) return items
   const n = body.mesh.positions.length, positions = new Float32Array(n + label.mesh.positions.length), t = body.mesh.indices.length, indices = new Uint32Array(t + label.mesh.indices.length)
@@ -88,14 +97,13 @@ export function threemf(items: { name: string; role: Part['role']; count: number
     objects.push(`<object id="${id}" type="model" name="${esc(name)}" pid="1" pindex="${color}"><mesh><vertices>${v.join('')}</vertices><triangles>${t.join('')}</triangles></mesh></object>`)
     return id++
   }
-  const own = items.filter(i => rides(i.role)), colors = ['Body #D3D4D9FF']
+  const colors = ['Body #D3D4D9FF']
   const tint = (i: { role: string; color?: string }) => {
     const c = i.role === 'rim' ? `Rim ${/^#[0-9a-f]{6}$/i.test(i.color ?? '') ? i.color!.toUpperCase() : '#E8702A'}FF` : 'Label #457B9DFF'
     return colors.includes(c) ? colors.indexOf(c) : colors.push(c) - 1
   }
   let x = 0
-  for (const i of items) {
-    if (rides(i.role)) continue
+  for (const [i, ...own] of grouped(items)) {
     const { lo, hi } = bounds(i.mesh.positions)
     let obj = object(i.name, i.mesh, 0)
     if (i.role === 'print' && own.length) {

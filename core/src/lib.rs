@@ -2,11 +2,13 @@
 //! geometry engine in here, so it runs the same in a browser or a desktop app.
 
 pub mod bin;
+pub mod blocks;
 pub mod bounds;
 pub mod boxes;
 pub mod cutter;
 pub mod drawer;
 pub mod foam;
+pub mod hand;
 pub mod layout;
 pub mod outline;
 pub mod rails;
@@ -16,6 +18,8 @@ pub mod rim;
 pub mod shape;
 pub mod sheet;
 pub mod sizing;
+pub mod slant;
+pub mod split;
 pub mod text;
 pub mod texture;
 pub mod tools;
@@ -38,6 +42,8 @@ pub enum Design {
     Wrench(tools::Rack),
     Collet(tools::Rack),
     Cutter(tools::Rack),
+    Hand(tools::Rack),
+    Slant(tools::Rack),
     Box(boxes::Boxed),
 }
 
@@ -68,11 +74,13 @@ pub fn build(d: &Design) -> Result<Output, String> {
             let o = b.build()?;
             (o.parts, vec![], vec![], o.size, o.notes, o.swap, None, &b.rim, o.body)
         }
-        Design::Socket(r) | Design::Wrench(r) | Design::Collet(r) | Design::Cutter(r) => {
+        Design::Socket(r) | Design::Wrench(r) | Design::Collet(r) | Design::Cutter(r) | Design::Hand(r) | Design::Slant(r) => {
             let o = match d {
                 Design::Socket(_) => r.within(tools::Rack::sockets),
                 Design::Wrench(_) => r.within(tools::Rack::wrenches),
                 Design::Cutter(_) => r.within(tools::Rack::cutters),
+                Design::Hand(_) => r.within(tools::Rack::hand_tools),
+                Design::Slant(_) => r.within(tools::Rack::slanted),
                 _ => r.within(tools::Rack::collets),
             }?;
             let body = (r.base.z0() + 1.0, o.top);
@@ -83,7 +91,12 @@ pub fn build(d: &Design) -> Result<Output, String> {
             return Ok(Output { parts: o.parts, refs: vec![], rows: vec![], size: o.size, reach: o.reach, top: o.size[2], swap: None, rim: None, notes: o.notes, nest: o.nest });
         }
     };
-    let rim = rim.paint(&mut parts, body.0, body.1, &mut notes);
+    // Blocks come in several heights, so one rim height can't suit them.
+    let plain = matches!(d, Design::Wrench(r) | Design::Hand(r) if r.hold == "blocks");
+    let rim = if plain { None } else { rim.paint(&mut parts, body.0, body.1, &mut notes) };
+    // Pieces of one holder have much the same to say.
+    let mut said = std::collections::HashSet::new();
+    notes.retain(|n| said.insert(n.text.clone()));
     let all = parts.iter().map(|p| &p.node).chain(refs.iter().map(|r| &r.node));
     let [lo, hi] = all.fold(bounds::EMPTY, |b, n| bounds::join(b, bounds::of(n)));
     Ok(Output {
@@ -322,7 +335,7 @@ fn samples() -> Value {
             json!({ "id": id, "name": name, "ratio": d, "d": drawn([&s.outline(0.0)], 0.0) })
         })
         .collect();
-    json!({ "fonts": fonts, "textures": textures, "outlines": outlines })
+    json!({ "fonts": fonts, "textures": textures, "outlines": outlines, "forms": hand::FORMS })
 }
 
 fn handle(input: &[u8]) -> Result<Value, String> {

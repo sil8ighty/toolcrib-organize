@@ -272,6 +272,7 @@ export class Viewport {
       const m = o.userData.travel as (Motion & { from: T.Vector3 }) | undefined
       if (!m) return
       const k = Math.min(1, Math.max(0, (by - m.span[0]) / (m.span[1] - m.span[0]))), at = new T.Vector3(...m.at)
+      if (m.axis === 'y') { o.position.copy(m.from); o.position.y += m.rise * k; return }
       o.quaternion.setFromAxisAngle(m.axis === 'x' ? new T.Vector3(1, 0, 0) : new T.Vector3(0, 0, 1), m.turn * k * Math.PI / 180)
       o.position.copy(m.from).sub(at).applyQuaternion(o.quaternion).add(at); o.position.z += m.rise * k
     })

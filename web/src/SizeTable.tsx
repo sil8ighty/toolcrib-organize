@@ -58,6 +58,7 @@ export function SizeTable(p: Props) {
 
   return <>
     {groups ? <Groups {...p} fillRow={fillRow} /> : sets}
+    {(kind === 'socket' || kind === 'wrench') && <Section title="Choose your sizes" open sum={`${rack.sizes.length} chosen`}><Chooser {...p} /></Section>}
     {(kind === 'socket' || kind === 'wrench') && rows.length > 1 && <Section title="Scale first to last" open sum={`${rows[0].size} to ${rows.at(-1)!.size}`}><Scaler {...p} /></Section>}
     <div className="tablebox"><table className={groups ? (main.length > 2 ? 'qty tight' : 'qty') + (rack.sizes.some(s => s.size.length > 5) ? ' long' : '') : undefined}>
       <thead><tr><th scope="col"><span className="vh">Select</span></th>{groups && <th scope="col" className="q">Qty</th>}<th scope="col" title={kind === 'collet' ? 'What the collet grips' : undefined}>{kind === 'collet' ? 'Grip' : 'Size'}</th><th scope="col">Label</th>{main.map(c => <th key={c.key} scope="col" title={c.help}>{c.short}</th>)}</tr></thead>
@@ -89,6 +90,40 @@ export function SizeTable(p: Props) {
       <label className="stack"><span className="mut">Add sizes</span><span className="pair"><input type="text" value={add} onChange={e => { setAdd(e.target.value); setError('') }} placeholder={kind === 'collet' && rack.system === 'mm' ? '6.5, 8-10' : rack.system === 'mm' ? '18, 19, 21-24' : '5/8, 3/4 to 1'} /><button className="btn" disabled={!add.trim()}>Add</button></span></label>
       {error && <p role="alert" className="bad">{error}</p>}
     </form>}
+  </>
+}
+
+const metric = '4 4.5 5 5.5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36'.split(' ')
+const inch = '5/32 3/16 7/32 1/4 9/32 5/16 11/32 3/8 7/16 1/2 9/16 5/8 11/16 3/4 13/16 7/8 15/16 1 1-1/16 1-1/8 1-3/16 1-1/4 1-5/16 1-3/8 1-7/16 1-1/2'.split(' ')
+
+/** Every common size as a button. Press one to put it in the holder or take it out. */
+function Chooser({ kind, rack, nominal, set, setFocus, sets }: Props) {
+  const last = useRef<string | null>(null), at = (s: string) => nominal(s, rack.system)
+  const have = rack.sizes.map(r => at(r.size)), on = (s: string) => have.some(v => Math.abs(v - at(s)) < 0.001)
+  const list = [...(rack.system === 'mm' ? metric : inch)]
+  for (const r of rack.sizes) if (!list.some(s => Math.abs(at(s) - at(r.size)) < 0.001)) list.push(r.size)
+  list.sort((a, b) => at(a) - at(b))
+  const put = (sizes: string[], add: boolean) => {
+    const near = (r: { size: string }) => sizes.some(s => Math.abs(at(s) - at(r.size)) < 0.001)
+    const next = add ? ordered([...rack.sizes, ...published(kind, rack, sets, sizes.filter(s => !on(s)))], at) : rack.sizes.filter(r => !near(r))
+    if (next.length) { set({ ...rack, sizes: next }); setFocus(null) }
+  }
+  const press = (s: string, shift: boolean) => {
+    const a = list.indexOf(last.current ?? s), b = list.indexOf(s)
+    put(shift && a >= 0 ? list.slice(Math.min(a, b), Math.max(a, b) + 1) : [s], !on(s)); last.current = s
+  }
+  // Going over to the other system starts from a maker's set, so its sizes are real.
+  const swap = (system: Unit) => {
+    if (system === rack.system) return
+    const s = sets.find(s => s.kind === kind && s.system === system && (kind !== 'socket' || s.drive === rack.drive)) ?? sets.find(s => s.kind === kind && s.system === system)
+    if (s) { last.current = null; set({ ...fromSet(s, rack), ends: rack.ends }); setFocus(null) }
+  }
+  const inside = list.filter(s => at(s) > Math.min(...have) && at(s) < Math.max(...have) && !on(s) && (rack.system === 'in' || Number.isInteger(+s)))
+  return <>
+    <div className="seg" role="group" aria-label="Sizes are in">{(['mm', 'in'] as const).map(u => <button type="button" key={u} aria-pressed={rack.system === u} onClick={() => swap(u)}>{u === 'mm' ? 'Metric' : 'Inch'}</button>)}</div>
+    <div className={'chips' + (rack.system === 'in' ? ' wide' : '')} role="group" aria-label="Sizes in the holder">{list.map(s => <button type="button" key={s} aria-pressed={on(s)} disabled={on(s) && rack.sizes.length === 1} onClick={e => press(s, e.shiftKey)}>{s}</button>)}</div>
+    {inside.length > 0 && <button type="button" className="btn" title={inside.join(', ')} onClick={() => put(inside, true)}>Fill in the {inside.length === 1 ? 'skipped size' : `${inside.length} skipped sizes`}</button>}
+    <p className="mut sm">Press a size to add it or leave it out. Hold Shift to do a run of them. Any other size can be typed under the list.</p>
   </>
 }
 

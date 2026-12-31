@@ -18,6 +18,8 @@ export const icons = {
   "wrench": "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M7 17L17 7\"/><circle cx=\"5.5\" cy=\"18.5\" r=\"2.5\"/><path d=\"M20.5 6.5a4 4 0 1 1-3-3L16 6l2 2z\"/></g>",
   "collet": "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M6 5h12l-3 15H9zM12 5v11M6 5l1.5-2h9L18 5\"/></g>",
   "cutter": "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M8 3h8v18H8zM8 3v7M16 3v7M8 15l8-4M8 20l8-4.5\"/></g>",
+  "hand": "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 14V3.5M10.5 3.5h3M9 14h6v5a2 2 0 0 1-2 2h-2a2 2 0 0 1-2-2zM12 16.5v2\"/></g>",
+  "slant": "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 19.5h18M5 19.5l4-14M11 19.5l4-14M17 19.5l4-14\"/></g>",
   "foam": "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3.5 5h17v14h-17zM7.5 8.5v7M6 8.5h3v2.5H6zM13 8.2a1.6 1.6 0 0 1 3.2 0l-.6 3.3v4.3h-2v-4.3z\"/></g>",
   "camera": "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3.5 7.5h4l1.5-2.5h6l1.5 2.5h4v11.5h-17z\"/><circle cx=\"12\" cy=\"13\" r=\"3.6\"/></g>",
   "plus": "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\"><path d=\"M12 5v14M5 12h14\"/></g>",

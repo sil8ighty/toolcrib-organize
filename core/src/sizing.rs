@@ -39,6 +39,9 @@ pub struct Row {
     /// How many of them, for cutters. 0 also means one.
     #[serde(default)]
     pub qty: u32,
+    /// What kind of hand tool it is, for sizes nobody measured.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub form: String,
 }
 
 impl Row {
@@ -295,6 +298,7 @@ mod tests {
                     size,
                     label: None,
                     qty: 1,
+                    form: String::new(),
                 }
             })
             .collect();

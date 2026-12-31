@@ -14,7 +14,10 @@ import { design, fmt, fromSet, history, made, seriesNamed, type DesignKind, type
 import { Viewport, type ViewOptions } from './viewport.ts'
 
 const KEY = 'toolcrib-organizer'
-const kinds: [Kind, string][] = [['drawer', 'Drawers'], ['bin', 'Bin'], ['box', 'Boxes'], ['socket', 'Sockets'], ['wrench', 'Wrenches'], ['collet', 'Collets'], ['cutter', 'Cutters'], ['foam', 'Foam']]
+const kinds: [Kind, string][] = [['drawer', 'Drawers'], ['bin', 'Bin'], ['box', 'Boxes'], ['socket', 'Sockets'], ['wrench', 'Wrenches'], ['collet', 'Collets'], ['cutter', 'Cutters'], ['hand', 'Hand tools'], ['slant', 'Slanted rack'], ['foam', 'Foam']]
+
+/** Whether the last project couldn't be read when the app opened. */
+let unread = false
 
 function start(core: Core): Project {
   const { bin, rack: plain, drawer, foam, box } = core.defaults(), rack = { ...plain, base: { ...plain.base, kind: 'grid' as const } }, sets = core.tools(), of = (id: string) => sets.find(s => s.id === id)!
@@ -23,6 +26,8 @@ function start(core: Core): Project {
     socket: { ...fromSet(of('wright-q38std-metric'), rack), lines: 2, step: 0 },
     wrench: { ...fromSet(of('wright-comb-metric'), rack), gap: 5 }, collet: { ...fromSet(of('er20-metric'), rack), lines: 2, gap: 5 },
     cutter: { ...fromSet(of('mill-carbide-inch'), rack), seat: 20, by_group: true },
+    hand: { ...rack, fit: 1, gap: 2, sizes: [['PH1', 'small'], ['PH2', 'medium'], ['PH0', 'small'], ['1/4', 'medium'], ['3/16', 'small'], ['5/16', 'medium']].map(([size, form]) => ({ size, form, pins: {} })) },
+    slant: { ...rack, lean_deg: 25, sizes: ['Side cut', 'Needle', 'Slip', 'Lineman', 'Crimp'].map(size => ({ size, pins: { width: { v: 24 } } })) },
   }
   fresh.wrench.sizes = fresh.wrench.sizes.filter(r => +r.size >= 8 && +r.size <= 19)
   // A few groups, to show how quantities work.
@@ -32,7 +37,12 @@ function start(core: Core): Project {
     const text = localStorage.getItem(KEY) ?? '', p = open(core, text, fresh), feet = <T extends Project['socket']>(r: T): T => ({ ...r, base: { ...r.base, kind: 'grid' } })
     // Holders used to start out flat, so the ones left on the tabs get feet once. Those in drawers stay as they are.
     return JSON.parse(text).version >= 4 ? p : { ...p, socket: feet(p.socket), wrench: feet(p.wrench), collet: feet(p.collet), cutter: feet(p.cutter) }
-  } catch { return fresh }
+  } catch {
+    // Whatever couldn't be read is kept, so starting fresh never loses it.
+    const text = localStorage.getItem(KEY)
+    if (text) try { localStorage.setItem(KEY + '-unread', text); unread = true } catch { /* no room for a copy */ }
+    return fresh
+  }
 }
 
 /** Reads a saved project, filling anything missing and refusing nonsense. */
@@ -42,7 +52,7 @@ function open(core: Core, text: string, base: Project): Project {
   const q = f.project, merge = <T extends { base: object }>(a: T, b?: Partial<T>): T => ({ ...a, ...b, base: { ...a.base, ...b?.base } })
   const dress = <T extends { texture: object }>(a: T, b?: Partial<T>): T => ({ ...a, ...b, texture: { ...a.texture, ...b?.texture } })
   const damaged = new Error('That file is damaged'), fresh = core.defaults()
-  const p: Project = { ...base, items: [], editing: null, ...q, bin: merge(base.bin, q.bin), socket: merge(base.socket, q.socket), wrench: merge(base.wrench, q.wrench), collet: merge(base.collet, q.collet), cutter: merge({ ...base.cutter, ...(q.cutter ? { by_group: false } : {}) }, q.cutter), drawer: { ...base.drawer, ...q.drawer }, foam: { ...fresh.foam, ...q.foam }, box: { ...fresh.box, ...q.box, canister: dress(fresh.box.canister, q.box?.canister), tipout: dress(fresh.box.tipout, q.box?.tipout), case: dress(fresh.box.case, q.box?.case) } }
+  const p: Project = { ...base, items: [], editing: null, ...q, bin: merge(base.bin, q.bin), socket: merge(base.socket, q.socket), wrench: merge(base.wrench, q.wrench), collet: merge(base.collet, q.collet), cutter: merge({ ...base.cutter, ...(q.cutter ? { by_group: false } : {}) }, q.cutter), hand: merge(base.hand, q.hand), slant: merge(base.slant, q.slant), drawer: { ...base.drawer, ...q.drawer }, foam: { ...fresh.foam, ...q.foam }, box: { ...fresh.box, ...q.box, canister: dress(fresh.box.canister, q.box?.canister), tipout: dress(fresh.box.tipout, q.box?.tipout), case: dress(fresh.box.case, q.box?.case), chest: dress(fresh.box.chest, q.box?.chest) } }
   // Collets are labeled by grip size now, so an old list of series starts over.
   if (Array.isArray(p.collet.sizes) && seriesNamed(p.collet)) { const s = core.tools().find(s => s.id === 'er20-metric')!; p.collet = fromSet(s, p.collet) }
   if (!kinds.some(k => k[0] === p.kind) || !['mm', 'in'].includes(p.unit) || p.printer?.length !== 3 || !p.printer.every(v => v >= 50 && v <= 2000) || !Array.isArray(p.items)) throw damaged
@@ -90,7 +100,7 @@ export function App({ core }: { core: Core }) {
   const show = useCallback((v: number) => fmt(v, p.unit, p.unit === 'in' ? 3 : 1), [p.unit])
   const [dark, setDark] = useState(() => (localStorage.getItem(KEY + '-theme') ?? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')) === 'dark')
   const [opts, setOpts] = useState<ViewOptions>({ tools: true, edges: true, section: false, sizes: true })
-  const [menu, setMenu] = useState(false), [message, setMessage] = useState(''), [flat, setFlat] = useState(true)
+  const [menu, setMenu] = useState(false), [message, setMessage] = useState(() => unread ? 'Your last project couldn’t be read, so this is a new one. Open a saved project file to go back to it. This browser also keeps a copy.' : ''), [flat, setFlat] = useState(true)
   useEffect(() => { const t = setTimeout(() => { try { localStorage.setItem(KEY, save(p)) } catch { setMessage('This browser is out of storage, so changes are no longer kept. Save a project file.') } }, 300); return () => clearTimeout(t) }, [p])
 
   const host = useRef<HTMLDivElement>(null), tags = [0, 1, 2, 3, 4, 5].map(() => useRef<HTMLSpanElement>(null)), [view, setView] = useState<Viewport | null>(null)

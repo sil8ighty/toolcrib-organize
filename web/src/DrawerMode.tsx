@@ -5,7 +5,7 @@ import { mesher } from './engine/workers.ts'
 import { Check, Count, Entry, Folds, Icon, Length, Pick, Section } from './fields.tsx'
 import { BinHeight, BinInside, BinOutside } from './panels.tsx'
 import { download, Line, Name, Sheet, type Job, type Mode } from './shared.tsx'
-import { add, alter, block, blocks, called, closeGaps, design, dropShelf, footed, lifted, made, matrix, newId, newShelf, openShelf, outline, plainRim, pullRack, redraw, regrid, reshape, resize, shelves, sized, spin, spread, taller, type Altered, type DesignKind, type Placed, type Project } from './state.ts'
+import { add, printing, alter, block, blocks, called, closeGaps, design, dropShelf, footed, lifted, made, matrix, newId, newShelf, openShelf, outline, plainRim, pullRack, redraw, regrid, reshape, resize, shelves, sized, spin, spread, taller, type Altered, type DesignKind, type Placed, type Project } from './state.ts'
 import type { Ghost, Sides, Stood } from './viewport.ts'
 
 /** Meshes by design, kept while the app is open. */
@@ -14,7 +14,7 @@ const meshes = new Map<string, { shown: Shown[]; clash: number }>()
 const folds = new Map([['Size', true], ['Compartments', true]])
 /** Smallest side a drawn bin may have. */
 const LEAST = 19.9
-const kindName: Record<DesignKind, string> = { bin: 'Bin', socket: 'Sockets', wrench: 'Wrenches', collet: 'Collets', cutter: 'Cutters' }
+const kindName: Record<DesignKind, string> = { bin: 'Bin', socket: 'Sockets', wrench: 'Wrenches', collet: 'Collets', cutter: 'Cutters', hand: 'Hand tools', slant: 'Slanted rack' }
 
 export function DrawerMode({ core, p, set, view, read, show, menu, setMenu, message, setMessage, setDims, onDim, land }: Mode) {
   const { drawer, items } = p, L = { unit: p.unit, read }, bed: [number, number] = [p.printer[0], p.printer[1]]
@@ -309,7 +309,7 @@ export function DrawerMode({ core, p, set, view, read, show, menu, setMenu, mess
 
   const step = drawer.half ? 0.5 : 1, most = (size: number) => Math.floor(((size - 2 * drawer.gap) / drawer.pitch + 1e-9) / step) * step
   const cells = (l: number[]) => l.reduce((a, b) => a + b, 0), sheets = plates?.pieces.reduce((n, x) => n + x.at.length, 0) ?? 0
-  const setPrinter = (printer: Project['printer'], t: string) => set({ ...p, printer }, t)
+  const setPrinter = (printer: Project['printer'], t: string) => set(printing(p, printer), t)
 
   const bin = at?.design.kind === 'bin' ? at.design : null
   const where = at && spot && <>

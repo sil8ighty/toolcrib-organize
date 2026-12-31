@@ -14,7 +14,7 @@ use std::f64::consts::PI;
 
 pub const FOOT: f64 = 4.75;
 pub const LIP: f64 = 4.4;
-const R_OUT: f64 = 3.75;
+pub const R_OUT: f64 = 3.75;
 const LIP_LAND: f64 = 2.6;
 
 fn deg(a: f64) -> f64 {
@@ -197,6 +197,9 @@ pub struct Bin {
     /// Compartments joined into one: first column and row, then last. Columns
     /// count from the left and rows from the front, both from 0.
     pub merge: Vec<[usize; 4]>,
+    /// Round cups in a solid block, with their labels cut into the bottoms.
+    /// Joined ones become long slots.
+    pub cups: bool,
     pub divider: f64,
     /// How far the dividers stop below the rim.
     pub divider_drop: f64,
@@ -299,6 +302,7 @@ impl Default for Bin {
             cols: vec![1.0],
             rows: vec![1.0],
             merge: vec![],
+            cups: false,
             divider: 1.2,
             divider_drop: 0.0,
             removable: false,
@@ -610,20 +614,24 @@ impl Bin {
         }
 
         let (iw, id) = (w - 2.0 * t, d - 2.0 * t);
-        let removable = self.removable && self.cols.len() > 1;
+        let cups = self.cups && !self.slots;
+        let removable = self.removable && self.cols.len() > 1 && !cups;
+        // Cups stay clear of the lip, which leans in over the outer ones.
+        let inset = if cups && lip { land + 1.2 } else { 0.0 };
+        let apart = if cups { self.divider.max(1.2) } else { self.divider };
         let cols = if removable {
             vec![(-iw / 2.0, iw / 2.0)]
         } else {
-            split(iw, &self.cols, self.divider)
+            split(iw - 2.0 * inset, &self.cols, apart)
         };
-        let rows = split(id, &self.rows, self.divider);
+        let rows = split(id - 2.0 * inset, &self.rows, apart);
         let least = cols.iter().chain(&rows).map(|c| c.1 - c.0).fold(f64::MAX, f64::min);
         if least < 4.0 {
             return Err("Some compartments are under 4 mm (0.157 in) wide. Use fewer dividers.".into());
         }
         let rc = self.corner.clamp(0.3, least / 2.0 - 0.3).min(R_OUT);
         let rb = self.fillet.clamp(0.0, (rc - 0.05).min((top - floor) / 2.0));
-        if rb + 0.01 < self.fillet {
+        if rb + 0.01 < self.fillet && !cups {
             notes.push(info(format!(
                 "Floor rounding was held to {}, just under the corner radius.",
                 both(rb)
@@ -642,9 +650,9 @@ impl Bin {
 
         // One cavity per compartment, already shaped by its scoop, slope and tab.
         let depth = rows.iter().map(|r| r.1 - r.0).fold(f64::MAX, f64::min);
-        let slope = if self.slope > 0.0 { self.slope.min(45.0) } else { 0.0 };
-        let scoop = self.scoop && !removable;
-        if self.scoop && removable {
+        let slope = if self.slope > 0.0 && !cups { self.slope.min(45.0) } else { 0.0 };
+        let scoop = self.scoop && !removable && !cups;
+        if self.scoop && removable && !cups {
             notes.push(info(
                 "Scoops are off because slide-in dividers need a square corner to reach the front.",
             ));
@@ -655,7 +663,7 @@ impl Bin {
         if scoop && self.scoop_r > sr + 0.01 {
             notes.push(info(format!("Scoop radius was held to {} to fit the compartment.", both(sr))));
         }
-        let tab_on = self.tab != "none";
+        let tab_on = self.tab != "none" && !cups;
         let raise = 0.6;
         // Keep raised text below the bin stacked above.
         // With a plain rim the tab is level with it, so labels print last.
@@ -717,6 +725,13 @@ impl Bin {
                 let (x0, x1, y0, y1) = (cols[i0].0, cols[i1].1, rows[j0].0, rows[j1].1);
                 let (cw, cd) = (x1 - x0, y1 - y0);
                 let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+                // A cup is as round as its cell allows, with a dished bottom.
+                let (rc, rb) = if cups {
+                    let r = cw.min(cd) / 2.0 - 0.02;
+                    (r, (r * 0.35).min((top - floor) / 2.0))
+                } else {
+                    (rc, rb)
+                };
                 let cavity = Node::Pocket {
                     x: cx,
                     y: cy,
@@ -737,6 +752,21 @@ impl Bin {
                     let (l, r) = (x0 + hold(x0 < 0.05 - iw / 2.0), x1 - hold(x1 > iw / 2.0 - 0.05));
                     let (f, b) = (y0 + hold(j0 == 0), y1 - hold(j == rows.len() - 1));
                     cavity.push(flare((l + r) / 2.0, (f + b) / 2.0, r - l, b - f, rc, h - drop, inner));
+                }
+                if let Some(s) = self.labels.get(k).filter(|s| cups && !s.trim().is_empty()) {
+                    let (fw, fd) = (cw - 2.0 * rb - 1.0, cd - 2.0 * rb - 1.0);
+                    // Inside the ends of the flat part, which are round.
+                    let size = text::layout(&self.font, s, 10.0).map_or(0.0, |t| {
+                        let k = fw.min(fd) / t.width.hypot(t.tall).max(0.1);
+                        let long = if fw > fd { (fw / t.width).min(fd * 0.7 / t.tall) } else { 0.0 };
+                        (10.0 * k.max(long)).min(self.label_size)
+                    });
+                    if size < 2.0 {
+                        notes.push(warn(format!("There is no room for the label \"{s}\", so it was left off.")));
+                    } else if let Some(t) = text::layout(&self.font, s, size) {
+                        let deep = (self.floor * 0.5).min(0.6);
+                        cavity.push(t.solid(cx, cy, floor - deep, deep + 0.3));
+                    }
                 }
                 let front = if j0 == 0 { land } else { 0.0 };
                 if let (Some(_), 0) = (card, j0) {
@@ -924,14 +954,14 @@ impl Bin {
         }
 
         let light = b.light && b.grid() && {
-            let ok = slope == 0.0
+            let ok = slope == 0.0 && !cups
                 && self.dividers_on_grid(&cols, w, nx)
                 && self.dividers_on_grid(&rows, d, ny)
                 && !b.half
                 && b.extra() == (0.0, 0.0);
             if !ok {
                 notes.push(warn(
-                    "Light feet need a level floor, full-size feet and dividers on the grid lines, so solid feet were used.",
+                    "Light feet need a level floor, full-size feet, no cups and dividers on the grid lines, so solid feet were used.",
                 ));
             }
             ok
@@ -1672,5 +1702,14 @@ mod tests {
         };
         assert!(say(b.clone()).contains("held to"));
         assert!(say(Bin { wall: 0.6, ..b }).contains("at least 0.8 mm"));
+    }
+
+    #[test]
+    fn cups_fit_the_lip_and_say_when_a_number_does_not() {
+        let mut b = Bin { cups: true, labels: vec!["12".into()], ..Bin::default() };
+        assert!(b.build().unwrap().notes.iter().all(|n| !n.text.contains("no room")));
+        b.cols = vec![1.0; 12];
+        b.labels = vec!["A very long name".into()];
+        assert!(b.build().unwrap().notes.iter().any(|n| n.text.contains("no room")));
     }
 }
