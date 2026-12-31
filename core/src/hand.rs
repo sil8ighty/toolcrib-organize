@@ -31,24 +31,38 @@ const fn form(id: &'static str, group: &'static str, name: &'static str, dims: [
     Form { id, group, name, dims }
 }
 
-pub const FORMS: [Form; 17] = [
+pub const FORMS: [Form; 31] = [
     form("precision", "Screwdrivers", "Precision", [150.0, 11.0, 90.0, 3.0, 3.0, 10.0, 3.0]),
     form("small", "Screwdrivers", "Small", [170.0, 24.0, 85.0, 4.0, 4.0, 10.0, 4.0]),
     form("medium", "Screwdrivers", "Medium", [210.0, 30.0, 105.0, 6.0, 6.0, 10.0, 6.0]),
     form("large", "Screwdrivers", "Large", [270.0, 36.0, 115.0, 8.0, 8.0, 12.0, 8.0]),
     form("stubby", "Screwdrivers", "Stubby", [90.0, 32.0, 55.0, 6.0, 6.0, 10.0, 6.0]),
     form("nut", "Screwdrivers", "Nut driver", [190.0, 30.0, 100.0, 6.5, 13.0, 18.0, 13.0]),
+    form("e14x2", "Extensions", "1/4 x 2", [50.0, 12.5, 16.0, 8.0, 8.0, 10.0, 8.0]),
     form("e14x3", "Extensions", "1/4 x 3", [75.0, 12.5, 16.0, 8.0, 8.0, 10.0, 8.0]),
     form("e14x6", "Extensions", "1/4 x 6", [150.0, 12.5, 16.0, 8.0, 8.0, 10.0, 8.0]),
+    form("e14x10", "Extensions", "1/4 x 10", [250.0, 12.5, 16.0, 8.0, 8.0, 10.0, 8.0]),
+    form("e38x15", "Extensions", "3/8 x 1.5", [45.0, 17.5, 21.0, 12.5, 12.5, 14.0, 12.5]),
     form("e38x3", "Extensions", "3/8 x 3", [75.0, 17.5, 21.0, 12.5, 12.5, 14.0, 12.5]),
     form("e38x6", "Extensions", "3/8 x 6", [150.0, 17.5, 21.0, 12.5, 12.5, 14.0, 12.5]),
     form("e38x10", "Extensions", "3/8 x 10", [250.0, 17.5, 21.0, 12.5, 12.5, 14.0, 12.5]),
+    form("e12x3", "Extensions", "1/2 x 3", [75.0, 24.0, 30.0, 17.0, 17.0, 18.0, 17.0]),
     form("e12x5", "Extensions", "1/2 x 5", [125.0, 24.0, 30.0, 17.0, 17.0, 18.0, 17.0]),
     form("e12x10", "Extensions", "1/2 x 10", [250.0, 24.0, 30.0, 17.0, 17.0, 18.0, 17.0]),
+    form("u14", "Extensions", "1/4 Swivel", [38.0, 12.5, 15.0, 10.0, 12.5, 15.0, 12.5]),
+    form("u38", "Extensions", "3/8 Swivel", [50.0, 19.0, 20.0, 15.0, 19.0, 20.0, 19.0]),
+    form("u12", "Extensions", "1/2 Swivel", [68.0, 25.0, 27.0, 20.0, 25.0, 27.0, 25.0]),
     form("r14", "Ratchets", "1/4", [130.0, 17.0, 70.0, 10.0, 26.0, 32.0, 22.0]),
     form("r38", "Ratchets", "3/8", [200.0, 24.0, 105.0, 13.0, 34.0, 44.0, 28.0]),
     form("r12", "Ratchets", "1/2", [260.0, 30.0, 130.0, 17.0, 44.0, 56.0, 35.0]),
+    form("r38s", "Ratchets", "3/8 Stubby", [115.0, 26.0, 50.0, 14.0, 34.0, 44.0, 28.0]),
+    form("r38l", "Ratchets", "3/8 Long", [280.0, 24.0, 115.0, 13.0, 34.0, 44.0, 28.0]),
+    form("r38f", "Ratchets", "3/8 Flex", [250.0, 24.0, 110.0, 13.0, 34.0, 52.0, 28.0]),
+    form("r12l", "Ratchets", "1/2 Long", [380.0, 30.0, 135.0, 17.0, 44.0, 56.0, 35.0]),
+    form("spin", "Ratchets", "1/4 Spinner", [150.0, 26.0, 90.0, 8.0, 8.0, 10.0, 8.0]),
     form("bar", "Ratchets", "Breaker bar", [380.0, 28.0, 120.0, 17.0, 24.0, 32.0, 24.0]),
+    form("t38", "Ratchets", "3/8 Torque", [370.0, 34.0, 130.0, 22.0, 38.0, 60.0, 30.0]),
+    form("t12", "Ratchets", "1/2 Torque", [500.0, 38.0, 145.0, 26.0, 46.0, 70.0, 38.0]),
 ];
 
 /// One stretch of a tool: from, to, half its width and half its thickness.

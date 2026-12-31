@@ -62,9 +62,10 @@ impl Lane {
         let (r, zf) = (self.half, ridge - self.deep);
         let mut lip = lip.most(self.deep * 0.4);
         if self.round {
-            if let Edge::Chamfer(e) = lip {
+            if let Edge::Chamfer(_) = lip {
                 // Low on the groove its side is flatter than the chamfer.
-                lip = Edge::Chamfer(e.min(self.deep - 0.293 * r));
+                // Lower still there is no room for one.
+                lip = lip.most((self.deep - 0.293 * r).max(0.0));
             }
             if let Edge::Round(e) = lip
                 && let Some(l) = self.shallow(x, ridge, e)
@@ -833,6 +834,14 @@ mod tests {
                     assert!(size(more).map_or(true, |(s, _)| s[0] > width + 0.5 || s[1] > depth + 0.5), "{hold} {width}: {n}, but {more} fit");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_shallow_groove_never_folds_over_itself() {
+        for deep in [0.4, 1.0, 2.0, 2.4, 3.0, 6.0] {
+            let l = Lane { half: 8.0, deep, round: true }.outline(0.0, 10.0, Edge::Chamfer(1.1));
+            assert!(l.start[1] <= 10.0 + 1e-9, "{deep} deep starts at {}", l.start[1]);
         }
     }
 }

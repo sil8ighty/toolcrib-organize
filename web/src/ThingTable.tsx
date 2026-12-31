@@ -27,7 +27,7 @@ export function ThingTable({ kind, rack, rows, flagged, unit, read, set, focus, 
   const value = (i: number, k: string, name: string) => { const c = rows[i]?.dims[k]; return c && <Entry className={'v ' + c.s} label={`${name} of ${rack.sizes[i].size}`} value={fmt(c.v, unit)} parse={t => !t.trim() || (read(t, unit) ?? 0) > 0} onDone={t => set(pin(rack, [i], k, t.trim() ? read(t, unit) : null))} /> }
   const wide = rack.sizes.at(-1)?.pins.width?.v ?? 20
   return <>
-    {hand ? [...new Set(forms.map(f => f.group))].map(g => <Section key={g} title={g} open={g === 'Screwdrivers' || rack.sizes.some(s => forms.find(f => f.id === s.form)?.group === g)} sum="Press to add">
+    {hand ? [...new Set(forms.map(f => f.group))].map(g => <Section key={g} title={g} open sum="Press to add">
       <div className="tiles">{forms.filter(f => f.group === g).map(f => <button type="button" key={f.id} title={`Add ${f.name}: about ${fmt(f.dims[0], unit, unit === 'in' ? 1 : 0)} ${unit} long`} onClick={() => add([{ size: f.name, form: f.id, pins: {} }])}><Drawing dims={f.dims} /><span>{f.name}</span></button>)}</div>
     </Section>)
       : <Section title="Add slots" open>

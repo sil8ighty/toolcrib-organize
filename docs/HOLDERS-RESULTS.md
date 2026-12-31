@@ -38,6 +38,10 @@ All in both engines unless it says otherwise. Each run uses random designs.
 The runs found these, now fixed: a part sunk less than 0.6 mm got no groove, long names on slim tools passed the edge
 of the tray, and thick handles in blocks side by side could meet.
 
+Later the same day the Hand tools tab got more extensions, swivels, ratchets and torque wrenches, 31 tools in all. The exact
+engine then lost a groove in 2 of 54 trays: a very shallow round groove with a chamfered edge was drawn inside out, so
+the export was refused. Fixed, with a test. After that 153 trays and 50 sets of blocks in both engines had 0 faults.
+
 ## Limits
 
 - **Nothing here has been printed.** Link fit (0.15 mm), drawer play (0.4 mm a side) and all clearances are starting values.
