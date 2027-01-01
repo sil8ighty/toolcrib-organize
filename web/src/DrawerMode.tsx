@@ -3,7 +3,7 @@ import { packDrawer, slug, tooBig, type DrawerKind, type Used } from './engine/p
 import type { Bin, Design, Drawer, Output, P2, Part, Rect, Reference, Shown } from './engine/types.ts'
 import { mesher } from './engine/workers.ts'
 import { Check, Count, Entry, Folds, Icon, Length, Pick, Section } from './fields.tsx'
-import { BinHeight, BinInside, BinOutside } from './panels.tsx'
+import { BinHeight, BinInside, BinOutside, MagnetSize } from './panels.tsx'
 import { download, Line, Name, Sheet, type Job, type Mode } from './shared.tsx'
 import { add, printing, alter, block, blocks, called, closeGaps, design, dropShelf, footed, lifted, made, matrix, newId, newShelf, openShelf, outline, plainRim, pullRack, redraw, regrid, reshape, resize, shelves, sized, spin, spread, taller, type Altered, type DesignKind, type Placed, type Project } from './state.ts'
 import type { Ghost, Sides, Stood } from './viewport.ts'
@@ -401,8 +401,9 @@ export function DrawerMode({ core, p, set, view, read, show, menu, setMenu, mess
           <Check label="Gridfinity baseplate" on={drawer.grid} set={s('grid')} />
           {drawer.grid && <>
             <Pick label="Style" value={drawer.style} set={s('style')} options={[['open', 'Light, open'], ['floor', 'Closed floor'], ['magnets', 'Magnets']]} />
-            {drawer.style === 'magnets' && <><Length label="Magnet hole" mm={drawer.magnet_d} {...L} set={s('magnet_d')} min={2} max={10} /><Length label="Magnet depth" mm={drawer.magnet_h} {...L} set={s('magnet_h')} min={0.5} max={4} /></>}
-            {drawer.style !== 'open' && <Check label="Screw holes" on={drawer.screws} set={s('screws')} hint="Flat-head holes in the corner cells of each piece" />}
+            {drawer.style !== 'open' && <Check label="Magnet pockets underneath" on={drawer.under} set={s('under')} hint="One in each corner cell of every piece, to hold the plate to a steel drawer" />}
+            {(drawer.style === 'magnets' || drawer.style !== 'open' && drawer.under) && <MagnetSize feet d={drawer.magnet_d} h={drawer.magnet_h} set={(magnet_d, magnet_h, t) => change({ ...drawer, magnet_d, magnet_h }, 'drawer.' + t)} {...L} />}
+            {drawer.style !== 'open' && !drawer.under && <Check label="Screw holes" on={drawer.screws} set={s('screws')} hint="Flat-head holes in the corner cells of each piece" />}
             {plan?.plate && <>
               <Count label="Cells across" value={cells(plan.cols)} set={v => s('cols')(v >= most(drawer.width) ? 0 : v)} min={step} max={most(drawer.width)} step={step} />
               <Count label="Cells deep" value={cells(plan.rows)} set={v => s('rows')(v >= most(drawer.depth) ? 0 : v)} min={step} max={most(drawer.depth)} step={step} />

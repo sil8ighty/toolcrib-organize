@@ -36,11 +36,13 @@ export type Rect = [number, number, number, number]
 
 /** The top few millimetres in a color of their own. */
 export interface Rim { rim_on: boolean; rim_color: string; rim_h: number }
-/** How it hangs on a wall. `cleat_t` is the thickness of cleat boards, and the last two are a pegboard's thickness and hole. */
-export interface Hang { hang: 'none' | 'screws' | 'cleat' | 'peg'; cleat_t: number; board_t: number; peg_d: number }
-export interface Base {
+/** How it hangs on a wall. `cleat_t` is the thickness of cleat boards, the next two are a pegboard's thickness and hole, `slot_t` is a SKÅDIS board's thickness, and the last two are the pockets for magnets in the back. */
+export interface Hang { hang: 'none' | 'screws' | 'cleat' | 'peg' | 'skadis' | 'opengrid' | 'magnets'; cleat_t: number; board_t: number; peg_d: number; slot_t: number; steel_d: number; steel_h: number }
+/** Pockets for magnets that are glued in, a little wider and deeper than the magnets. */
+export interface Glue { magnets: boolean; magnet_d: number; magnet_h: number }
+export interface Base extends Glue {
   kind: 'grid' | 'flat'; pitch: number; clearance: number; half: boolean; light: boolean
-  magnets: boolean; magnet_d: number; magnet_h: number; screws: boolean; screw_d: number
+  screws: boolean; screw_d: number
   /** How far the body reaches past its cells: left, front, right, back. */
   over: Rect
 }
@@ -87,6 +89,8 @@ export interface Drawer {
   grid: boolean; style: 'open' | 'floor' | 'magnets'; pitch: number; half: boolean; cols: number; rows: number
   align_x: 'left' | 'center' | 'right'; align_y: 'front' | 'center' | 'back'; fill: boolean
   magnet_d: number; magnet_h: number; screws: boolean
+  /** Pockets for magnets underneath, in place of the screws. */
+  under: boolean
 }
 /** An organizer as the drawer rules see it. x and y are its front left corner. */
 export interface Block {
@@ -139,10 +143,10 @@ export interface Rack extends Rim, Hang {
 }
 /** What every box has for its outside. */
 interface Dressed { outline: OutlineKind; corner: number; texture: Texture; font: string; text: string; text_size: number }
-export interface Canister extends Dressed { across: number; depth: number; height: number; wall: number; floor: number; lid: number; pitch: number; fit: number; gasket: number; grip: boolean; lid_texture: boolean; lid_look: Texture | null; side: string; side_size: number }
-export interface TipOut extends Dressed { width: number; depth: number; height: number; wall: number; tip: number; cells: number; join: boolean; mount: boolean }
-export interface Case extends Dressed { width: number; depth: number; base: number; lid: number; wall: number; floor: number; cols: number; rows: number; screw: number; snap: number; lid_look: Texture | null; side: string; side_size: number }
-export interface Chest extends Pick<Dressed, 'texture' | 'font' | 'text_size'>, Hang { nx: number; ny: number; drawers: number; tall: number; wall: number; cols: number; rows: number; feet: boolean; magnets: boolean; lip: boolean; labels: string[] }
+export interface Canister extends Dressed, Glue { across: number; depth: number; height: number; wall: number; floor: number; lid: number; pitch: number; fit: number; gasket: number; grip: boolean; lid_texture: boolean; lid_look: Texture | null; side: string; side_size: number }
+export interface TipOut extends Dressed, Glue { width: number; depth: number; height: number; wall: number; tip: number; cells: number; join: boolean; mount: boolean }
+export interface Case extends Dressed, Glue { width: number; depth: number; base: number; lid: number; wall: number; floor: number; cols: number; rows: number; screw: number; snap: number; lid_look: Texture | null; side: string; side_size: number }
+export interface Chest extends Pick<Dressed, 'texture' | 'font' | 'text_size'>, Hang, Glue { nx: number; ny: number; drawers: number; tall: number; wall: number; cols: number; rows: number; feet: boolean; lip: boolean; labels: string[] }
 export type Shape = 'canister' | 'tipout' | 'case' | 'chest'
 /** A box that closes. It keeps the sizes of every shape. */
 export interface Boxed { shape: Shape; canister: Canister; tipout: TipOut; case: Case; chest: Chest }

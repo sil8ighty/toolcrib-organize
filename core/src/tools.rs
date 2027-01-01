@@ -5,6 +5,7 @@
 //! place, so what is shown is what is held.
 
 use crate::bin::Base;
+use crate::magnets;
 use crate::rails::channel;
 use crate::recipe::*;
 use crate::rim::Rim;
@@ -647,6 +648,17 @@ impl Rack {
     }
 
     /// The solid block every pocket is cut from: one level, or stairs.
+    /// Height of the floor: over the feet, or at least `flat` without them and
+    /// enough for the magnets underneath.
+    pub(crate) fn ground(&self, flat: f64) -> f64 {
+        if self.base.grid() { 7.0 } else { self.base.glue().floor(flat) }
+    }
+
+    /// Pockets for magnets under a flat piece, clear of what is in `keep`.
+    pub(crate) fn glued(&self, w: f64, d: f64, keep: &[[f64; 3]], notes: &mut Vec<Note>) -> Vec<Node> {
+        self.base.glue().under(w, d, 2.5, &|p, r| magnets::clear_of(keep, p, r), notes)
+    }
+
     pub(crate) fn block(&self, w: f64, d: f64, stairs: &[(f64, f64)], z0: f64) -> Vec<Node> {
         let e = self.edges();
         stairs
@@ -722,7 +734,7 @@ impl Rack {
         }
         let deep = (0..n).map(seat).fold(0.0, f64::max);
         let under = if self.hold_magnet { self.base.magnet_h + 0.8 } else { 0.0 };
-        let floor = if self.base.grid() { 7.0 } else { 1.6 } + under;
+        let floor = self.ground(1.6) + under;
         let z0 = self.base.z0();
         // Spread any spare depth evenly between the lines.
         let spare = (d - d0) / (lines.len() + 1) as f64;
@@ -738,6 +750,7 @@ impl Rack {
             let w = piece.w;
             let (mut feet, mut holes) = piece.base.build(piece.nx, all.ny, &mut notes);
             let (mut y, mut tools, mut labels) = (-d / 2.0 + edge + spare + head, vec![], vec![]);
+            let mut keep = split::doors(&all, p, &ys);
             if head > 0.0 && p == 0 {
                 labels.push(Tag {
                     text: title.clone(),
@@ -775,13 +788,9 @@ impl Rack {
                     let z = top - seat(i);
                     tools.push(opening(cx, cy, z, top, &|h| pocket(i, h), mouth));
                     if drain {
-                        tools.push(cyl(
-                            cx,
-                            cy,
-                            -1.0,
-                            (self.drain_d.clamp(1.0, 20.0) / 2.0).min(pocket(i, 0.0) * 0.7),
-                            z + 1.3,
-                        ));
+                        let r = (self.drain_d.clamp(1.0, 20.0) / 2.0).min(pocket(i, 0.0) * 0.7);
+                        tools.push(cyl(cx, cy, -1.0, r, z + 1.3));
+                        keep.push([cx, cy, r]);
                     }
                     if self.hold_magnet && hole(i) > self.base.magnet_d {
                         tools.push(cyl(
@@ -806,6 +815,7 @@ impl Rack {
             if !self.base.grid() {
                 holes.extend(split::sockets(&all, p, &ys, link + 0.3));
             }
+            holes.extend(self.glued(w, d, &keep, &mut notes));
             feet.extend(self.block(w, d, &stairs, z0));
             tools.extend(holes);
             let labels = self.fitting(labels, w - 2.0 * e.size(), &mut notes);
@@ -1035,7 +1045,7 @@ impl Rack {
                 )));
             }
         }
-        let plate = if self.base.grid() { 7.0 } else { 2.4 };
+        let plate = self.ground(2.4);
         if self.hold == "blocks" {
             return self.wrench_blocks(nom, cols, plate, notes);
         }
@@ -1067,6 +1077,7 @@ impl Rack {
                 cuts.extend(split::sockets(all, p, &ys, plate + 1.0));
                 standing(w, d, 3.75, plate, e.most(1.2), 0.6)
             });
+            cuts.extend(self.glued(w, d, &split::doors(all, p, &ys), &mut notes));
             let mut labels = vec![];
             for l in &lay.lines[p] {
                 for on in [-1.0, 1.0] {

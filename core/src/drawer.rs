@@ -5,6 +5,7 @@
 //! turns, counterclockwise seen from above.
 
 use crate::bin::cells;
+use crate::magnets::SKIN;
 use crate::recipe::*;
 use crate::units::both;
 use serde::{Deserialize, Serialize};
@@ -48,6 +49,9 @@ pub struct Drawer {
     pub magnet_d: f64,
     pub magnet_h: f64,
     pub screws: bool,
+    /// Pockets for magnets underneath, that hold the plate to a steel drawer.
+    /// They take the place of the screws.
+    pub under: bool,
 }
 
 impl Default for Drawer {
@@ -71,6 +75,7 @@ impl Default for Drawer {
             magnet_d: 6.5,
             magnet_h: 2.4,
             screws: false,
+            under: false,
         }
     }
 }
@@ -330,7 +335,13 @@ impl Drawer {
             "magnets" => self.magnet_h + 0.8,
             _ => return 0.0,
         };
-        if self.screws { f.max(2.4) } else { f }
+        if self.under {
+            f.max(self.magnet_h + SKIN)
+        } else if self.screws {
+            f.max(2.4)
+        } else {
+            f
+        }
     }
 
     pub(crate) fn inside(&self) -> Rect {
@@ -829,7 +840,7 @@ impl Drawer {
             .filter(|x| x.1 == 1.0)
             .flat_map(|x| ys.iter().filter(|y| y.1 == 1.0).map(|y| [x.0, y.0]))
             .collect();
-        let screw: Vec<P2> = if self.screws && f > 0.0 {
+        let screw: Vec<P2> = if (self.screws || self.under) && f > 0.0 {
             let far = |i: usize| {
                 (
                     whole.iter().map(|c| c[i]).fold(f64::MAX, f64::min),
@@ -846,7 +857,12 @@ impl Drawer {
             vec![]
         };
         let lift = |v: &[P2]| v.iter().map(|c| [c[0], c[1], 0.0]).collect::<Vec<_>>();
-        if !screw.is_empty() {
+        if self.under && !screw.is_empty() {
+            tools.push(Node::At {
+                item: Box::new(cyl(0.0, 0.0, -1.0, self.magnet_d / 2.0, self.magnet_h + 1.0)),
+                at: lift(&screw),
+            });
+        } else if !screw.is_empty() {
             // Flat-head M3 or a small wood screw, head flush with the floor.
             let hole = Node::Fuse {
                 items: vec![cyl(0.0, 0.0, -1.0, 1.75, f + 1.5), cone(1.75, 3.55, f - 1.8, 1.801)],

@@ -18,7 +18,7 @@ for (let seed = first; seed < first + count && performance.now() - began < limit
   const one = <T,>(l: readonly T[]) => l[int(0, l.length - 1)], say = (t: string) => bad.push(`${seed}: ${t}`)
   const some = (): Drawer => ({
     ...drawer, width: num(150, 700), depth: num(150, 550), height: num(40, 160), corner: yes(0.3) ? num(1, 25) : 0, gap: num(0, 2), grid: yes(0.85), style: one(['open', 'floor', 'magnets']),
-    pitch: yes(0.9) ? 42 : num(36, 60), half: yes(0.4), cols: yes(0.2) ? int(1, 8) : 0, rows: yes(0.2) ? int(1, 8) : 0, align_x: one(['left', 'center', 'right']), align_y: one(['front', 'center', 'back']), fill: yes(), magnet_h: num(1, 3), screws: yes(0.3),
+    pitch: yes(0.9) ? 42 : num(36, 60), half: yes(0.4), cols: yes(0.2) ? int(1, 8) : 0, rows: yes(0.2) ? int(1, 8) : 0, align_x: one(['left', 'center', 'right']), align_y: one(['front', 'center', 'back']), fill: yes(), magnet_h: num(1, 3), screws: yes(0.3), under: seed % 3 === 0,
   })
   try {
     let p = { kind: 'drawer', bin, socket: rack, wrench: rack, collet: rack, cutter: rack, hand: rack, slant: rack, rail: rack, steps: rack, unit: 'mm', printer: [256, 256, 256], drawer: some(), items: [], drawers: [], at: '', editing: null, foam: core.defaults().foam, box: core.defaults().box } as Project

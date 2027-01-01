@@ -3,6 +3,7 @@
 //! Dimensions follow the values the community sources agree on; see
 //! docs/research/gridfinity.md section 1.2.
 
+use crate::magnets::{self, Glue};
 use crate::recipe::*;
 use crate::rim::Rim;
 use crate::shape::Face;
@@ -94,6 +95,19 @@ impl Base {
     pub fn z0(&self) -> f64 {
         if self.grid() { FOOT } else { 0.0 }
     }
+    /// Pockets for magnets, when the bottom is flat.
+    pub fn glue(&self) -> Glue {
+        Glue {
+            magnets: self.magnets && !self.grid(),
+            magnet_d: self.magnet_d,
+            magnet_h: self.magnet_h,
+        }
+    }
+    /// Size of a magnet hole in a foot, which has little room.
+    fn hole(&self) -> (f64, f64) {
+        let (d, h) = magnets::size(self.magnet_d, self.magnet_h);
+        (d.min(10.0), h.min(4.0))
+    }
     /// (centre, width) of each foot along one side, in cells of the pitch.
     fn cells(&self, n: f64) -> Vec<(f64, f64)> {
         cells(n, self.half).into_iter().map(|(x, w)| (x * self.pitch, w)).collect()
@@ -154,8 +168,9 @@ impl Base {
                     notes.push(info("Magnets and screws go in the full-size feet only."));
                 }
                 if self.magnets {
+                    let (d, h) = self.hole();
                     holes.push(Node::At {
-                        item: Box::new(cyl(0.0, 0.0, -0.01, self.magnet_d / 2.0, self.magnet_h + 0.01)),
+                        item: Box::new(cyl(0.0, 0.0, -0.01, d / 2.0, h + 0.01)),
                         at: at.clone(),
                     });
                 }
@@ -444,11 +459,21 @@ pub struct Built {
 
 impl Bin {
     pub fn build(&self) -> Result<Built, String> {
+        let mut notes = vec![];
+        // Magnets need a floor over them, and letters in cups are cut into it.
+        let least = self.base.glue().floor(0.0) + if self.cups && self.base.glue().magnets { 0.6 } else { 0.0 };
+        if self.floor < least {
+            notes.push(info(format!("The floor is {} thick, to cover the magnets.", both(least))));
+            return Bin { floor: least, ..self.clone() }.shaped(notes);
+        }
+        self.shaped(notes)
+    }
+
+    fn shaped(&self, mut notes: Vec<Note>) -> Result<Built, String> {
         if self.slots {
-            let mut notes = vec![];
             return self.lanes(&mut notes).make(notes);
         }
-        self.make(vec![])
+        self.make(notes)
     }
 
     /// The same bin with everything a slotted tray needs, and nothing it can't have.
@@ -644,7 +669,7 @@ impl Bin {
 
         let low = self.open_front.then(|| self.low_front(d, h, rim, floor, land, &mut notes)).transpose()?;
         let card = match &low {
-            Some(f) if self.card => self.card_size(w, f, z0, &mut notes),
+            Some(f) if self.card => self.card_size(w, f, b.glue().floor(z0), &mut notes),
             None if self.card => {
                 notes.push(info("A label card needs the open front, so its slot was left off."));
                 None
@@ -970,7 +995,8 @@ impl Bin {
             }
             ok
         };
-        let (mut solids, holes) = b.build(nx, ny, &mut notes);
+        let (mut solids, mut holes) = b.build(nx, ny, &mut notes);
+        holes.extend(b.glue().under(w, d, (t + 0.6).max(2.5), &|_, _| true, &mut notes));
         // The stacking lip keeps its standard shape.
         let outer = if lip { Edge::Sharp } else { edge.most(t * 0.4) };
         solids.push(if b.grid() {
@@ -1426,7 +1452,7 @@ impl Bin {
         let mut keep = vec![];
         let o = b.pitch / 2.0 - 8.0;
         let hole = if b.magnets {
-            (b.magnet_d / 2.0, b.magnet_h)
+            (b.hole().0 / 2.0, b.hole().1)
         } else {
             (b.screw_d / 2.0, 6.0)
         };

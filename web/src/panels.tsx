@@ -1,20 +1,40 @@
 import { useState } from 'react'
-import type { Base, Bin, EdgeStyle, Hang, Label, P4, Rack, Rim, Texture } from './engine/types.ts'
+import type { Base, Bin, EdgeStyle, Glue, Hang, Label, P4, Rack, Rim, Texture } from './engine/types.ts'
 import { Check, Color, Count, Entry, Length, Pick, Section, type Read } from './fields.tsx'
 import { FontPick, TexturePick } from './looks.tsx'
 import { count, cutters, fmt, hangs, joined, rebase, splits, type RackKind, type Unit } from './state.ts'
 
 interface P<T> { value: T; set: (v: T, tag?: string) => void; unit: Unit; read: Read }
 
+/** Magnets sold everywhere, as width and height. Their pockets are a little bigger, for glue. */
+const magnets = [[6, 2], [8, 3], [10, 3]]
+
+/** Size of a pocket for a magnet, with the common ones a click away. */
+export function MagnetSize({ d, h, set, unit, read, feet }: { d: number; h: number; set: (d: number, h: number, tag?: string) => void; unit: Unit; read: Read; feet?: boolean }) {
+  const list = feet ? magnets.slice(0, 2) : magnets
+  return <>
+    <div className="seg" role="group" aria-label="Magnet size">{list.map(([a, b]) => <button type="button" key={a} aria-pressed={Math.abs(d - a - 0.5) < 0.01 && Math.abs(h - b - 0.4) < 0.01} onClick={() => set(a + 0.5, b + 0.4)}>{`${a} × ${b} mm`}</button>)}</div>
+    <Length unit={unit} read={read} label="Pocket width" mm={d} set={v => set(v, h, 'magnet_d')} min={2} max={feet ? 10 : 25} hint="About 0.5 mm wider than the magnet leaves room for glue" />
+    <Length unit={unit} read={read} label="Pocket depth" mm={h} set={v => set(d, v, 'magnet_h')} min={0.5} max={feet ? 4 : 10} hint="About 0.4 mm deeper than the magnet, so it ends up below the surface" />
+  </>
+}
+
+/** Pockets for magnets that are glued in. */
+export function MagnetFields<T extends Glue>({ value: v, set, unit, read, label = 'Magnet pockets underneath', feet }: P<T> & { label?: string; feet?: boolean }) {
+  return <>
+    <Check label={label} on={v.magnets} set={on => set({ ...v, magnets: on }, 'magnets')} hint="Glue magnets in to hold it to steel, such as a drawer or a tool chest" />
+    {v.magnets && <MagnetSize d={v.magnet_d} h={v.magnet_h} set={(d, h, t) => set({ ...v, magnet_d: d, magnet_h: h }, t)} unit={unit} read={read} feet={feet} />}
+  </>
+}
+
 function BaseFields({ value: b, set, unit, read, bin }: P<Base> & { bin?: boolean }) {
   const s = <K extends keyof Base>(k: K) => (v: Base[K]) => set({ ...b, [k]: v }, 'base.' + k), g = b.kind === 'grid', L = { unit, read }
   return <>
     <Pick label="Underside" value={b.kind} set={s('kind')} options={[['grid', 'Gridfinity feet'], ['flat', 'Flat']]} />
+    <MagnetFields value={b} set={(v, t) => set(v, 'base.' + (t ?? 'magnets'))} {...L} feet={g} label={g ? 'Magnet pockets in the feet' : undefined} />
     {g && <>
       <Check label="Half-size feet" on={b.half} set={s('half')} hint="Lets the part sit on half steps of the grid" />
       {bin && <Check label="Light feet" on={b.light} set={s('light')} hint="Hollow feet that save plastic" />}
-      <Check label="Magnet holes" on={b.magnets} set={s('magnets')} />
-      {b.magnets && <><Length {...L} label="Magnet hole" mm={b.magnet_d} set={s('magnet_d')} min={2} max={10} /><Length {...L} label="Magnet depth" mm={b.magnet_h} set={s('magnet_h')} min={0.5} max={4} /></>}
       <Check label="Screw holes" on={b.screws} set={s('screws')} />
       {b.screws && <Length {...L} label="Screw hole" mm={b.screw_d} set={s('screw_d')} min={1.5} max={5} />}
       <Length {...L} label="Grid size" mm={b.pitch} set={s('pitch')} min={30} max={100} hint="Standard Gridfinity is 42 mm" />
@@ -26,17 +46,24 @@ function BaseFields({ value: b, set, unit, read, bin }: P<Base> & { bin?: boolea
 const walls: [Hang['hang'], string, string][] = [
   ['none', 'Nothing', 'M4 26h40M12 26V10h24v16'], ['screws', 'Screws', 'M6 3v24M10 7h4v20h22V13H14M6 10h8'],
   ['cleat', 'French cleat', 'M6 3v24M6 18h8V6L6 14M14 12h5v15h18V14H19M19 12V8l-5 5'], ['peg', 'Pegboard', 'M6 6V3h4v3M6 11h4v7H6zM6 23h4v4M15 8H9q-6 0-6-5M15 21H4M15 6v21h20V13H15'],
+  ['skadis', 'SKÅDIS', 'M6 2h36v26H6zM13 6v6M24 11v7M35 6v6M13 18v6M35 18v6'], ['opengrid', 'openGrid', 'M3 2h42v26H3zM10 6h7l4 4v10l-4 4h-7l-4-4V10zM31 6h7l4 4v10l-4 4h-7l-4-4V10z'],
+  ['magnets', 'Magnets', 'M13 4h7v11a4 4 0 0 0 8 0V4h7v11a11 11 0 0 1-22 0zM13 10h7M28 10h7'],
 ]
 
 /** What a holder hangs on. All the choices are always in view. */
 export function WallFields<T extends Hang>({ value: h, set, unit, read, only, pick }: P<T> & { only?: boolean; pick?: (v: Hang['hang']) => T }) {
-  const s = <K extends 'cleat_t' | 'board_t' | 'peg_d'>(k: K) => (v: number) => set({ ...h, [k]: v }, k), L = { unit, read }, list = only ? walls.slice(1) : walls, now = only && h.hang === 'none' ? 'screws' : h.hang
+  const s = <K extends 'cleat_t' | 'board_t' | 'peg_d' | 'slot_t'>(k: K) => (v: number) => set({ ...h, [k]: v }, k), L = { unit, read }, list = only ? walls.slice(1) : walls, now = only && h.hang === 'none' ? 'screws' : h.hang
   return <Section title="Hangs on" open sum={walls.find(w => w[0] === now)![1]}>
     <div className={'tiles walls' + (only ? ' three' : '')} role="group" aria-label="Hangs on">{list.map(([v, n, d]) => <button type="button" key={v} aria-pressed={now === v} onClick={() => { if (now !== v) set(pick ? pick(v) : { ...h, hang: v }) }}><svg viewBox="0 0 48 30" className="line"><path d={d} /></svg><span>{n}</span></button>)}</div>
     {now === 'cleat' && <><Length {...L} label="Cleat board thickness" mm={h.cleat_t} set={s('cleat_t')} min={9} max={40} />
       <p className="mut sm">The board on the wall has its top edge cut at 45°, with the point facing out. Hooks slide into the back.</p></>}
     {now === 'peg' && <><Length {...L} label="Hole width" mm={h.peg_d} set={s('peg_d')} min={4.7} max={10} hint="Often 6.35 mm or 7.1 mm (1/4 or 9/32 in)" /><Length {...L} label="Board thickness" mm={h.board_t} set={s('board_t')} min={2} max={8} />
       <p className="mut sm">Holes must be 25.4 mm (1 in) apart. Hooks slide into the back.</p></>}
+    {now === 'skadis' && <><Length {...L} label="Board thickness" mm={h.slot_t} set={s('slot_t')} min={2} max={8} hint="IKEA’s own boards are 5 mm. Printed ones are often thinner" />
+      <p className="mut sm">For boards with 5 × 15 mm slots, 40 mm apart in each row. Hooks slide into the back. Not made or endorsed by IKEA.</p></>}
+    {now === 'opengrid' && <p className="mut sm">For openGrid Full and Lite boards, a 28 mm grid by David D (CC BY 4.0). Snaps go in the board, and the holder slides down onto them.</p>}
+    {now === 'magnets' && <><MagnetSize d={h.steel_d} h={h.steel_h} set={(d, v, t) => set({ ...h, steel_d: d, steel_h: v }, t && 'steel.' + t)} {...L} />
+      <p className="mut sm">For the side of a tool chest or any other flat steel. Glue the magnets into the pockets in the back.</p></>}
     {now === 'screws' && <p className="mut sm">The back rises above the holder, with countersunk holes a driver can reach.</p>}
   </Section>
 }
@@ -180,7 +207,7 @@ export function BinOutside({ value: b, set, unit, read, whole, sized }: P<Bin> &
         : <><Length {...L} label="Width" mm={b.width} set={s('width')} min={15} /><Length {...L} label="Depth" mm={b.depth} set={s('depth')} min={15} /></>}
       <BinHeight value={b} set={set} {...L} />
     </Section>}
-    {(sized || whole || b.hang === 'none') && <Section title="Base" sum={(g ? 'Gridfinity feet' : 'Flat') + (b.base.magnets ? ', magnets' : '')}><BaseFields bin value={b.base} set={(v, t) => set(rebase(b, v), t)} unit={unit} read={read} /></Section>}
+    {(sized || whole || b.hang === 'none') && <Section title="Base" open sum={(g ? 'Gridfinity feet' : 'Flat') + (b.base.magnets ? ', magnets' : '')}><BaseFields bin value={b.base} set={(v, t) => set(rebase(b, v), t)} unit={unit} read={read} /></Section>}
     <Section title="Walls" sum={`${fmt(b.wall, unit)} ${unit}`}>
       <Length {...L} label="Wall thickness" mm={b.wall} set={s('wall')} min={0.4} max={2.6} />
       <Length {...L} label="Floor thickness" mm={b.floor} set={s('floor')} min={0.4} max={20} />
@@ -298,7 +325,7 @@ export function RackOutside({ kind, value: r, set, unit, read, printer, placed, 
       {kind === 'collet' && <Count label="Sits in its pocket, %" value={Math.round(r.sit * 100)} set={v => s('sit')(v / 100)} min={30} max={75} step={5} />}
       {(kind === 'socket' && !down || kind === 'collet') && <>
         <Check label="Magnet under each" on={r.hold_magnet} set={s('hold_magnet')} />
-        {r.hold_magnet && r.base.kind === 'flat' && <><Length {...L} label="Magnet hole" mm={r.base.magnet_d} set={v => set({ ...r, base: { ...r.base, magnet_d: v } }, 'md')} min={2} max={10} /><Length {...L} label="Magnet depth" mm={r.base.magnet_h} set={v => set({ ...r, base: { ...r.base, magnet_h: v } }, 'mh')} min={0.5} max={4} /></>}</>}
+        {r.hold_magnet && !(r.base.magnets && !hung) && <><MagnetSize d={r.base.magnet_d} h={r.base.magnet_h} set={(d, h, t) => set({ ...r, base: { ...r.base, magnet_d: d, magnet_h: h } }, t)} {...L} /></>}</>}
       {holes && !r.hold_magnet && <Check label="Drain holes" on={r.drain} set={s('drain')} hint="A hole through the floor under each tool, for chips and coolant" />}
       {holes && !r.hold_magnet && r.drain && <Length {...L} label="Drain hole" mm={r.drain_d} set={s('drain_d')} min={1} max={20} />}
       {kind === 'wrench' && !blocks && <Length {...L} label="Rail length" mm={r.rail} set={s('rail')} max={60} auto="Auto" hint="How much of each wrench a rail holds. Leave empty to suit the labels" />}
@@ -335,6 +362,6 @@ export function RackOutside({ kind, value: r, set, unit, read, printer, placed, 
       {(cutter || holes && count(r) > r.sizes.length) && r.label_style !== 'none' && <Pick label="Label" value={r.label_each ? 'each' : 'once'} set={v => s('label_each')(v === 'each')} options={[['once', cutter ? 'Once per group' : 'Once per size'], ['each', cutter ? 'Every cutter' : 'Every tool']]} />}
       {(kind === 'wrench' || cutter || down || hand || slant || steps) && r.label_style !== 'none' && <Pick label="Numbers read" value={r.label_turn} set={s('label_turn')} options={[['auto', 'Auto'], ['across', 'Across'], ['along', cutter ? 'Along the cutter' : down ? 'Along the socket' : hand ? 'Along the tool' : slant ? 'Along the slot' : steps ? 'Front to back' : 'Along the wrench']]} />}
     </Section>
-    {!hung && <Section title="Base" sum={r.base.kind === 'grid' ? 'Gridfinity feet' : 'Flat'}><BaseFields value={r.base} set={(v, t) => set({ ...r, base: v }, t)} unit={unit} read={read} /></Section>}
+    {!hung && <Section title="Base" open sum={(r.base.kind === 'grid' ? 'Gridfinity feet' : 'Flat') + (r.base.magnets ? ', magnets' : '')}><BaseFields value={r.base} set={(v, t) => set({ ...r, base: v }, t)} unit={unit} read={read} /></Section>}
   </>
 }

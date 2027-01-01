@@ -10,6 +10,7 @@ pub mod drawer;
 pub mod foam;
 pub mod hand;
 pub mod layout;
+pub mod magnets;
 pub mod outline;
 pub mod rail;
 pub mod rails;
@@ -81,6 +82,7 @@ fn hung(d: &Design) -> Option<Design> {
     let rack = |r: &tools::Rack| {
         let mut r = r.clone();
         r.base.kind = "flat".into();
+        r.base.magnets = false;
         if r.depth > 0.0 {
             r.depth = (r.depth - r.wall.thick()).max(1.0);
         }
@@ -90,6 +92,7 @@ fn hung(d: &Design) -> Option<Design> {
         Design::Bin(b) if b.wall_back.on() => {
             let mut b = b.clone();
             b.base.kind = "flat".into();
+            b.base.magnets = false;
             b.depth = (b.depth - b.wall_back.thick()).max(1.0);
             // Nothing on the back shows, and holes there would be shut.
             b.textured[1] = false;

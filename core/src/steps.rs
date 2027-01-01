@@ -179,7 +179,7 @@ impl Rack {
             return Ok(Out::sized(w, d));
         }
         // Each row stands higher than the one in front, and deep enough for its holes.
-        let floor = if self.base.grid() { 7.0 } else { 2.0 };
+        let floor = self.ground(2.0);
         let deepest = |l: &[usize]| l.iter().map(|i| all[*i].deep).fold(0.0, f64::max);
         let level = floor
             + if step < 2.0 {
@@ -207,6 +207,7 @@ impl Rack {
             if !self.base.grid() {
                 cuts.extend(split::sockets(&pieces, p, &ys, link + 0.3));
             }
+            cuts.extend(self.glued(w, d, &split::doors(&pieces, p, &ys), &mut notes));
             let (mut y, mut tags, mut stairs) = (-d / 2.0 + edge + spare + head, vec![], vec![]);
             if head > 0.0 && p == 0 {
                 tags.push(Tag {

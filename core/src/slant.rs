@@ -24,7 +24,7 @@ impl Rack {
         let mut notes = vec![];
         let e = self.edges().most(1.2);
         let margin = e.size() + 2.0;
-        let plate = if self.base.grid() { 7.0 } else { 3.0 };
+        let plate = self.ground(3.0);
         // Things lean on the divider at their right. Upright ones need one on
         // the left as well.
         let both_sides = deg < 10.0;
@@ -57,6 +57,7 @@ impl Rack {
                 cuts.extend(split::sockets(&all, p, &ys, plate + 1.0));
                 standing(w, d, 3.75, plate, e, 0.6)
             });
+            cuts.extend(self.glued(w, d, &split::doors(&all, p, &ys), &mut notes));
             let mut tags = vec![];
             let mut y = -d / 2.0 + margin + spare;
             for (k, whole) in lines.iter().enumerate() {

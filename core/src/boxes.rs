@@ -4,6 +4,7 @@
 
 use crate::bin::{Base, LIP, R_OUT, lip_cut};
 use crate::bounds;
+use crate::magnets::{self, Glue};
 use crate::recipe::*;
 use crate::shape::{Face, Path, Shape};
 use crate::text;
@@ -161,6 +162,14 @@ fn nearest(notes: &mut Vec<Note>, s: &Shape, w: f64, d: f64) {
     }
 }
 
+/// Whether a circle lies inside a shape.
+fn within(s: &Shape, p: P2, r: f64) -> bool {
+    (0..24).map(|i| (i as f64 * PI / 12.0).sin_cos()).all(|(sin, cos)| {
+        let (x, y) = (p[0] + r * cos, p[1] + r * sin);
+        y.abs() <= s.d / 2.0 && x.abs() <= s.half(y, 0.0)
+    })
+}
+
 // ---------------------------------------------------------------- canister
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -183,6 +192,8 @@ pub struct Canister {
     /// Thickness of a flat gasket under the lid, or 0 for none.
     pub gasket: f64,
     pub grip: bool,
+    #[serde(flatten)]
+    pub glue: Glue,
     pub texture: Texture,
     /// Goes on around the lid when the lid has no grip grooves.
     pub lid_texture: bool,
@@ -211,6 +222,7 @@ impl Default for Canister {
             fit: 0.3,
             gasket: 0.0,
             grip: true,
+            glue: Glue::default(),
             texture: Texture { size: 10.0, ..Texture::default() },
             lid_texture: true,
             lid_look: None,
@@ -238,7 +250,8 @@ impl Canister {
         nearest(&mut notes, &shape, w, d);
         // The thread goes in the biggest circle that fits the shape.
         let (r, h) = (shape.inner(), self.height.clamp(20.0, 400.0));
-        let (wall, floor) = (self.wall.clamp(1.2, 6.0), self.floor.clamp(1.0, 8.0));
+        let (wall, roof) = (self.wall.clamp(1.2, 6.0), self.floor.clamp(1.0, 8.0));
+        let floor = self.glue.floor(roof);
         let (pitch, fit, gasket) = (self.pitch.clamp(2.5, 6.0), self.fit.clamp(0.1, 0.8), self.gasket.clamp(0.0, 4.0));
         // Flanks at 45 degrees print without support, on the neck and in the lid.
         let deep = 0.3 * pitch;
@@ -250,7 +263,7 @@ impl Canister {
         let neck = TURNS * pitch + START;
         // A gasket is squeezed to about four fifths.
         let gap = if gasket > 0.0 { (gasket * 0.8).max(0.3) } else { 0.3 };
-        let least = neck + gap + floor.max(1.6);
+        let least = neck + gap + roof.max(1.6);
         let lid = if self.lid <= 0.0 { least } else { self.lid.max(least) };
         if self.lid > 0.0 && self.lid + 0.05 < least {
             notes.push(info(format!("The lid is {} tall, the least this thread needs.", both(least))));
@@ -307,6 +320,7 @@ impl Canister {
             fuse(vec![shape.solid(&[(c, 0.0), (0.0, c), (0.0, zs - 0.4), (0.4, zs)]), turned(&neck)])
         };
         tools.push(dip);
+        tools.extend(self.glue.under(shape.w, shape.d, wall + 0.6, &|p, r| within(&shape, p, r + wall + 0.6), &mut notes));
         tools.extend(dress(&faces, [3.0, zs - 3.0], wall, &self.texture, Some(Words { font: &self.font, text: &self.side, size: self.side_size }), &mut notes));
         let body = cut(body, tools);
 
@@ -320,20 +334,20 @@ impl Canister {
             [r, h - c],
             [r - c, h],
             [0.0, h],
-            [0.0, h - floor.max(1.6)],
-            [room, h - floor.max(1.6)],
+            [0.0, h - roof.max(1.6)],
+            [room, h - roof.max(1.6)],
             [room, zr],
             [tip, z1],
             [tip, z0 + room - tip],
             [room, z0],
         ];
-        debug_assert!(h - floor.max(1.6) >= zc - 1e-6);
+        debug_assert!(h - roof.max(1.6) >= zc - 1e-6);
         // Wider by the gap along the axis too, so the flanks stay clear by `fit`.
         let mut tools = vec![];
         let cap = if round {
             turned(&shell)
         } else {
-            let top = h - floor.max(1.6);
+            let top = h - roof.max(1.6);
             tools.push(turned(&[[0.0, zs - 1.0], [room, zs - 1.0], [room, z0], [tip, z0 + room - tip], [tip, z1], [room, zr], [room, top], [0.0, top]]));
             shape.solid(&[(0.4, zs), (0.0, zs + 0.4), (0.0, h - c), (c, h)])
         };
@@ -370,7 +384,7 @@ impl Canister {
         );
         notes.push(info(format!("Opening is {} across. Lids fit every canister with the same shape, size, walls, thread and gap.", both(2.0 * bore))));
         if gasket > 0.0 {
-            if h - floor.max(1.6) > zc + 0.05 {
+            if h - roof.max(1.6) > zc + 0.05 {
                 notes.push(warn("A gasket only seals under a lid of automatic height."));
             } else {
                 notes.push(info(format!(
@@ -406,6 +420,9 @@ pub struct TipOut {
     pub join: bool,
     /// Screw holes in the back.
     pub mount: bool,
+    /// Pockets for magnets in the back.
+    #[serde(flatten)]
+    pub glue: Glue,
     /// On the sides, and on the front when nothing is written there.
     pub texture: Texture,
     pub font: String,
@@ -426,6 +443,7 @@ impl Default for TipOut {
             cells: 1,
             join: true,
             mount: false,
+            glue: Glue::default(),
             texture: Texture::default(),
             font: "plex".into(),
             text: String::new(),
@@ -488,7 +506,8 @@ impl TipOut {
         };
         let shape = Shape::new(&self.outline, w, h, self.corner);
         let join = self.join && plain;
-        let back = 2.4;
+        let (across, sunk) = magnets::size(self.glue.magnet_d, self.glue.magnet_h);
+        let back = self.glue.floor(2.4);
         let feet = if join { RAIL } else { 0.0 };
         let front = -d / 2.0;
         // The opening: its width, floor and ceiling.
@@ -719,10 +738,12 @@ impl TipOut {
             }
             notes.push(info(format!("Slide one onto another from the front. Each adds {} to the height.", both(h - RAIL))));
         }
+        let mut keep = vec![];
         if self.mount {
             let z = pz + ceiling - 9.0;
             let x = (w / 4.0).min(inside / 2.0 - 7.0).max(0.0);
             for x in if x > 6.0 { vec![-x, x] } else { vec![0.0] } {
+                keep.push([x, z, 4.6]);
                 // Up becomes backward. The head sits flush.
                 let hole = Node::Turn {
                     x: 0.0,
@@ -732,6 +753,17 @@ impl TipOut {
                 tools.push(Node::Place { item: Box::new(hole), m: [1.0, 0.0, 0.0, x, 0.0, 0.0, 1.0, d / 2.0 - back, 0.0, -1.0, 0.0, z] });
             }
             notes.push(info("Holes in the back take countersunk 4 mm (#8) screws."));
+        }
+        if self.glue.magnets {
+            // Clear of the sides' texture, and of the grooves in the roof.
+            let inside = |p: P2, r: f64| magnets::clear_of(&keep, p, r) && (plain || within(&shape, [p[0], p[1] - h / 2.0], r + 4.0));
+            let at = magnets::spread([-w / 2.0, feet, w / 2.0, if join { h - RAIL - 0.4 } else { h }], across / 2.0, 4.0, 100.0, &inside);
+            if at.is_empty() {
+                notes.push(warn("There is no room in the back for magnets this wide."));
+            } else {
+                tools.extend(magnets::behind(&at, across, sunk, d / 2.0));
+                notes.push(info(format!("Glue magnets into the pockets in the back, {} wide and {} deep.", both(across), both(sunk))));
+            }
         }
         // Rails join a body whose roof is already cut.
         let housing = if rails.is_empty() { cut(outer, tools) } else { rails.insert(0, cut(outer, tools)); fuse(rails) };
@@ -774,6 +806,8 @@ pub struct Case {
     pub screw: f64,
     /// How hard the latch snaps, as the height of its step.
     pub snap: f64,
+    #[serde(flatten)]
+    pub glue: Glue,
     pub texture: Texture,
     /// A texture of its own for the lid, or none to go on with the same one.
     pub lid_look: Option<Texture>,
@@ -800,6 +834,7 @@ impl Default for Case {
             rows: 1,
             screw: 30.0,
             snap: 0.3,
+            glue: Glue::default(),
             texture: Texture::default(),
             lid_look: None,
             font: "plex".into(),
@@ -819,6 +854,9 @@ const LOW: f64 = 9.0;
 const HOLD: f64 = 5.0;
 /// Between parts on one screw.
 const PLAY: f64 = 0.35;
+/// The flat side of a hinge eye stops this short of the split. Level with the
+/// rim, the two now and then fail to join.
+const SHY: f64 = 0.02;
 /// The step around the rim.
 const STEP: f64 = 2.0;
 
@@ -846,7 +884,8 @@ impl Case {
     fn build(&self) -> Result<Done, String> {
         finite(&[self.width, self.depth, self.base, self.lid, self.wall, self.floor, self.corner, self.screw, self.snap, self.text_size, self.side_size])?;
         let mut notes = vec![];
-        let (t, floor) = (self.wall.clamp(2.4, 6.0), self.floor.clamp(1.2, 6.0));
+        let (t, roof) = (self.wall.clamp(2.4, 6.0), self.floor.clamp(1.2, 6.0));
+        let floor = self.glue.floor(roof);
         let screw = self.screw.clamp(20.0, 40.0);
         // Head and nut sit in the ends, and the screw stops inside the nut.
         let long = screw + 3.4;
@@ -865,7 +904,7 @@ impl Case {
         if w < long + 4.0 {
             return Err(format!("With {screw:.0} mm screws the inside must be at least {} wide.", both(long + 4.0 - 2.0 * t)));
         }
-        let (base, lid) = (self.base.clamp(5.0, 300.0).max(22.0 - floor), self.lid.clamp(1.0, 300.0).max(12.5 - floor));
+        let (base, lid) = (self.base.clamp(5.0, 300.0).max(22.0 - floor), self.lid.clamp(1.0, 300.0).max(12.5 - roof));
         if base > self.base + 0.01 {
             notes.push(info(format!("The base is {} deep inside, the least that holds the latch.", both(base))));
         }
@@ -874,7 +913,7 @@ impl Case {
         }
         let r = self.corner.clamp(t + 0.5, 40.0).min((w - long) / 2.0).min(d / 2.0 - 1.0).max(1.0);
         let shape = if plain { Shape { r, ..shape } } else { shape };
-        let (split, h) = (floor + base, floor + base + lid + floor);
+        let (split, h) = (floor + base, floor + base + lid + roof);
         let e = 1.0_f64.min(r - 0.1);
         let snap = self.snap.clamp(0.0, 0.8);
 
@@ -935,7 +974,7 @@ impl Case {
         let mut tools = vec![];
         for &x in &at {
             for q in ears {
-                body.extend(eye(shifted(q, x), true, hinge[1], 0.0, false));
+                body.extend(eye(shifted(q, x), true, hinge[1], -SHY, false));
                 body.extend(eye(shifted(q, x), false, latch[1], EYE, false));
             }
             tools.extend(shaft(x, hinge[0], hinge[1]));
@@ -959,6 +998,7 @@ impl Case {
             walls.push(bar(-iw / 2.0 - 0.5, y - inner / 2.0, floor - 0.5, iw / 2.0 + 0.5, y + inner / 2.0, split - 0.3));
         }
         tools.insert(0, hollow);
+        tools.extend(self.glue.under(w, d, t + 0.6, &|p, r| plain || within(&shape, p, r + t + 0.6), &mut notes));
         // Hinges and latches keep a plain wall around them, and the texture runs
         // on above and below. The webs under the eyes reach furthest down.
         let path = Path::new(&shape);
@@ -1003,7 +1043,7 @@ impl Case {
             None => Some(over),
         };
         // The step around the rim leaves the lid only this thick there.
-        let thin = (half - 0.1).min(floor);
+        let thin = (half - 0.1).min(roof);
         let looks = [&self.texture, self.lid_look.as_ref().unwrap_or(&self.texture)];
         let [round, above] = wrap(looks, &Wrap { path: &path, shape: &shape, z: sides, split, keep }, over, h, [t, thin], &mut notes);
         tools.extend(round);
@@ -1026,7 +1066,7 @@ impl Case {
         ];
         let front = |u: f64| -d / 2.0 - u;
         for &x in &at {
-            cap.extend(eye(shifted(mid, x), true, hinge[1], 0.0, true));
+            cap.extend(eye(shifted(mid, x), true, hinge[1], -SHY, true));
             // The catch: a ledge with a small step at its edge.
             let l = Loop::poly(&[
                 [front(-into), catch - 4.0],
@@ -1136,9 +1176,11 @@ pub struct Chest {
     /// Compartments in each drawer.
     pub cols: usize,
     pub rows: usize,
-    /// Feet for a baseplate, and holes for magnets in them.
+    /// Feet for a baseplate.
     pub feet: bool,
-    pub magnets: bool,
+    /// Magnets in the feet, or in the bottom without them.
+    #[serde(flatten)]
+    pub glue: Glue,
     /// A lip on top that holds a bin.
     pub lip: bool,
     /// On the sides and back.
@@ -1162,7 +1204,7 @@ impl Default for Chest {
             cols: 2,
             rows: 1,
             feet: true,
-            magnets: false,
+            glue: Glue::default(),
             lip: true,
             texture: Texture::default(),
             font: "plex".into(),
@@ -1181,7 +1223,8 @@ impl Chest {
         finite(&[self.nx, self.ny, self.tall, self.wall, self.text_size])?;
         let mut notes = vec![];
         let feet = self.feet && !self.hang.on();
-        let base = Base { kind: if feet { "grid" } else { "flat" }.into(), magnets: self.magnets, ..Base::default() };
+        let base = Base { kind: if feet { "grid" } else { "flat" }.into(), magnets: self.glue.magnets, magnet_d: self.glue.magnet_d, magnet_h: self.glue.magnet_h, ..Base::default() };
+        let glue = Glue { magnets: self.glue.magnets && !feet && !self.hang.on(), ..self.glue.clone() };
         let cells = |v: f64| v.round().clamp(1.0, 9.0);
         let (nx, ny) = (cells(self.nx), cells(self.ny));
         let (w, d) = (nx * base.pitch - base.clearance, ny * base.pitch - base.clearance);
@@ -1191,7 +1234,8 @@ impl Chest {
         let (shelf, over, beside) = (2.0, 0.6, 0.4);
         let step = tall + over + shelf;
         let (z0, front) = (base.z0(), -d / 2.0);
-        let h = z0 + shelf + n as f64 * step;
+        let low = glue.floor(shelf);
+        let h = z0 + low + n as f64 * step;
         let (rim, r) = if self.lip { (LIP, R_OUT) } else { (0.0, R_OUT) };
         if h + rim > 500.0 {
             return Err("The drawer unit is over 500 mm (19.685 in) tall. Use fewer or lower drawers.".into());
@@ -1199,10 +1243,11 @@ impl Chest {
         let iw = w - 2.0 * t;
         let (mut solids, mut cuts) = base.build(nx, ny, &mut notes);
         solids.push(slab(0.0, 0.0, w, d, r, z0, h + rim - z0));
+        cuts.extend(glue.under(w, d, t + 0.6, &|_, _| true, &mut notes));
         if self.lip {
             cuts.push(lip_cut(w, d, h));
         }
-        let floor = |k: usize| z0 + shelf + (n - 1 - k) as f64 * step;
+        let floor = |k: usize| z0 + low + (n - 1 - k) as f64 * step;
         cuts.extend((0..n).map(|k| bar(-iw / 2.0, front - 1.0, floor(k), iw / 2.0, d / 2.0 - t, floor(k) + tall + over)));
         let faces: Vec<Face> = Shape::new("rect", w, d, r).faces().into_iter().filter(|f| f.looks()[1] > -0.5 && !(self.hang.on() && f.looks()[1] > 0.5)).collect();
         cuts.extend(dress(&faces, [z0 + 2.0, h - 2.0], t, &self.texture, None, &mut notes));

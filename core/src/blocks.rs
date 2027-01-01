@@ -183,6 +183,8 @@ impl Rack {
                 cuts.extend([-1.0, 1.0].map(|on| split::socket(side, on, 0.0, link + 0.3)));
                 standing(side, side, 3.75, m.top, e, 0.6)
             });
+            let doors = [-1.0, 1.0].map(|on| [on * side / 2.0, 0.0, split::DOOR]);
+            cuts.extend(self.glued(side, side, &doors, notes));
             cuts.extend(m.cuts);
             let tags = self.fitting(m.tags, f64::MAX, notes);
             heights.extend(tags.iter().map(|t| t.z));
@@ -417,7 +419,7 @@ impl Rack {
         if self.sizing {
             return Out::sized(all.w, d);
         }
-        let floor = if self.base.grid() { 7.0 } else { 1.6 };
+        let floor = self.ground(1.6);
         let top = floor + (0..nom.len()).map(deep).fold(0.0, f64::max);
         let (ys, link) = (split::spots(d), (top * 0.6).clamp(2.4, 6.0));
         let at = if self.base.grid() { vec![] } else { split::joints(&all, &ys) };
@@ -430,6 +432,7 @@ impl Rack {
             if !self.base.grid() {
                 cuts.extend(split::sockets(&all, p, &ys, link + 0.3));
             }
+            cuts.extend(self.glued(piece.w, d, &split::doors(&all, p, &ys), &mut notes));
             let mut y = -d / 2.0 + edge + spare + head;
             let mut tags = vec![];
             if head > 0.0 && p == 0 {

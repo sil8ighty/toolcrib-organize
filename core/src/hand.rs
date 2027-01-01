@@ -239,7 +239,7 @@ impl Rack {
         if self.sizing {
             return Ok(Out::sized(all.w, d));
         }
-        let floor = if self.base.grid() { 7.0 } else { 1.6 };
+        let floor = self.ground(1.6);
         let deepest = (0..nom.len()).map(deep).fold(0.0, f64::max);
         let top = floor + deepest;
         let (ys, link) = (split::spots(d), (top * 0.6).clamp(2.4, 6.0));
@@ -253,6 +253,7 @@ impl Rack {
             if !self.base.grid() {
                 cuts.extend(split::sockets(&all, p, &ys, link + 0.3));
             }
+            cuts.extend(self.glued(piece.w, d, &split::doors(&all, p, &ys), &mut notes));
             let mut y = -d / 2.0 + edge + spare + head;
             let mut tags = vec![];
             if head > 0.0 && p == 0 {
@@ -449,7 +450,7 @@ impl Rack {
             return Ok(Out::sized(s.w, s.d));
         }
         // Handles rest on the drawer floor, or on the baseplate.
-        let (ground, least) = if self.base.grid() { (5.0, 8.2) } else { (0.0, 4.0) };
+        let (ground, least) = if self.base.grid() { (5.0, 8.2) } else { (0.0, self.ground(4.0)) };
         let axis = |i: usize| (ground + shape[i].iter().map(|t| t.3).fold(0.0, f64::max)).max(least + shape[i][1].2) + REST;
         let level = |n: usize| {
             s.blocks

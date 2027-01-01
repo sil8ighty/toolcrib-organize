@@ -6,7 +6,7 @@ import type { Boxed, OutlineKind, Output, Rect, Shape, Texture } from './engine/
 import { Check, Count, Entry, Icon, Length, Section } from './fields.tsx'
 import { FontPick, Looks, OutlinePick, TexturePick } from './looks.tsx'
 import { download, Line, Sheet, type Job, type Mode } from './shared.tsx'
-import { WallFields } from './panels.tsx'
+import { MagnetFields, WallFields } from './panels.tsx'
 import { printing } from './state.ts'
 import { ALONE, type Ghost, type Sides } from './viewport.ts'
 
@@ -184,6 +184,7 @@ export function BoxMode({ core, p, set, view, read, show, menu, setMenu, message
             <Length {...L} label="Wall" mm={c.wall} set={sc('wall')} min={1.2} max={6} />
             <Length {...L} label="Floor and top" mm={c.floor} set={sc('floor')} min={1} max={8} />
           </Section>
+          <Section title="Magnets" open><MagnetFields value={c} set={(v, t) => put({ canister: v }, `canister.${t}`)} {...L} /></Section>
         </>}
         {shape === 'tipout' && <>
           <Section title="Size" open>
@@ -245,13 +246,14 @@ export function BoxMode({ core, p, set, view, read, show, menu, setMenu, message
         {shape === 'chest' && <Section title="Stacking and walls" open>
           <Check label="Lip on top" on={u.lip} set={su('lip')} hint="A Gridfinity bin or tray of the same size stacks on it" />
           {u.hang === 'none' && <Check label="Gridfinity feet" on={u.feet} set={su('feet')} hint="Without them the housing prints on its back" />}
-          {u.feet && u.hang === 'none' && <Check label="Magnet holes" on={u.magnets} set={su('magnets')} />}
+          {u.hang === 'none' && <MagnetFields value={u} set={(v, t) => put({ chest: v }, `chest.${t}`)} {...L} feet={u.feet} label={u.feet ? 'Magnet pockets in the feet' : undefined} />}
           <Length {...L} label="Wall" mm={u.wall} set={su('wall')} min={1.6} max={5} />
         </Section>}
         {shape === 'tipout' && <>
           <Section title="Mounting" open>
             {t.outline === 'rect' && <Check label="Rails to stack and join" on={t.join} set={st('join')} hint="Rails underneath slide into the roof of the one below" />}
             <Check label="Screw holes in the back" on={t.mount} set={st('mount')} />
+            <MagnetFields value={t} set={(v, x) => put({ tipout: v }, `tipout.${x}`)} {...L} label="Magnet pockets in the back" />
           </Section>
         </>}
         {shape === 'case' && <>
@@ -263,6 +265,7 @@ export function BoxMode({ core, p, set, view, read, show, menu, setMenu, message
             <Length {...L} label="Wall" mm={k.wall} set={sk('wall')} min={2.4} max={6} />
             <Length {...L} label="Floor and top" mm={k.floor} set={sk('floor')} min={1.2} max={6} />
           </Section>
+          <Section title="Magnets" open><MagnetFields value={k} set={(v, t) => put({ case: v }, `case.${t}`)} {...L} /></Section>
         </>}
       </div>
       <section className="checks" aria-label="Checks" aria-live="polite">

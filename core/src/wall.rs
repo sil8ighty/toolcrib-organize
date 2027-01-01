@@ -1,11 +1,16 @@
 //! Hanging on a wall: a plate on the back with screw holes, or with slots for
-//! hooks that go on a French cleat or a pegboard.
+//! hooks that go on a French cleat, a pegboard, a SKÅDIS board or an openGrid
+//! wall, or pockets for magnets.
+//!
+//! The openGrid board is a design by David D, under CC BY 4.0. The snap here is
+//! our own, made to the published sizes of its openings.
 //!
 //! The hooks are parts of their own. They print on their sides, so no layer
 //! runs across the bend that carries the load, and the holder needs no
 //! supports. It slides down onto them, and its weight rests on their tops.
 
 use crate::bounds;
+use crate::magnets;
 use crate::recipe::*;
 use crate::units::{INCH, both, trim};
 use serde::{Deserialize, Serialize};
@@ -14,13 +19,18 @@ use std::f64::consts::PI;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Hang {
-    /// "none", "screws", "cleat" or "peg"
+    /// "none", "screws", "cleat", "peg", "skadis", "opengrid" or "magnets"
     pub hang: String,
     /// Thickness of the boards a cleat wall is made of.
     pub cleat_t: f64,
     /// Thickness of a pegboard, and the width of its holes.
     pub board_t: f64,
     pub peg_d: f64,
+    /// Thickness of a board with SKÅDIS slots.
+    pub slot_t: f64,
+    /// Pockets for magnets in the back.
+    pub steel_d: f64,
+    pub steel_h: f64,
 }
 
 impl Default for Hang {
@@ -30,6 +40,9 @@ impl Default for Hang {
             cleat_t: 19.0,
             board_t: 4.8,
             peg_d: 6.35,
+            slot_t: 5.0,
+            steel_d: 10.5,
+            steel_h: 3.4,
         }
     }
 }
@@ -52,6 +65,18 @@ pub const LEAST: f64 = 26.0;
 const RING: f64 = 8.0;
 /// Height of the root of a cleat hook.
 const ROOT: f64 = 12.0;
+/// SKÅDIS slots are 5 by 15 mm. In a row they are 40 mm apart, and so are those
+/// under each other.
+const SLOTS: f64 = 40.0;
+/// Width of a hook in one, how tall its neck is and how far it drops.
+const TAB: f64 = 4.4;
+const DROP: f64 = 7.0;
+/// From one openGrid cell to the next.
+const CELLS: f64 = 28.0;
+/// From the middle of an openGrid snap up to the top of its tail.
+const SNAP: f64 = 13.0;
+/// Standing on the face that goes into the board.
+const FLAT: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0];
 /// Lying on its left side.
 const SIDE: [f64; 9] = [0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0];
 
@@ -77,14 +102,113 @@ fn from_side(x: f64, y: f64, z: f64, secs: Vec<(f64, Loop)>) -> Node {
     }
 }
 
+/// A tab for a slot, from `x` to the right with the plate's back at `y`. Its neck
+/// goes through a board that starts `web` further back, and rests at `z`.
+fn tab(x: f64, y: f64, z: f64, web: f64, board: f64) -> Node {
+    let (near, far) = (web + board + 0.3, web + board + 4.3);
+    // The corners are cut off, because the ends of a slot are round.
+    let c = 1.3;
+    let side = |c: f64| {
+        Loop::poly(&[
+            [web - 0.8, z + c],
+            [near, z + c],
+            [near, z - DROP + 1.0 + c],
+            [near + 1.0, z - DROP + c],
+            [far, z - DROP + c],
+            [far, z + DROP - 1.0 - c],
+            [far - 1.0, z + DROP - c],
+            [web - 0.8, z + DROP - c],
+        ])
+    };
+    from_side(
+        x,
+        y,
+        0.0,
+        vec![(0.0, side(c)), (c, side(0.0)), (TAB - c, side(0.0)), (TAB, side(c))],
+    )
+}
+
+/// From the middle of a snap to the slot behind its springy side.
+const SKIN_IN: f64 = 10.65;
+
+/// A snap for an openGrid cell with its middle at `x`, `z`, in a board that
+/// starts at `y`. The lip on top is solid and takes the pull. The bottom has a
+/// catch on a thin wall that gives.
+fn snap(x: f64, y: f64, z: f64) -> Node {
+    // An octagon in from the opening by a tenth, and wider in front of the board.
+    let eight = |half: f64, corner: f64| {
+        let q = corner * 2.0f64.sqrt() - half;
+        Loop::poly(&[
+            [q, -half],
+            [half, -q],
+            [half, q],
+            [q, half],
+            [-q, half],
+            [-half, q],
+            [-half, -q],
+            [-q, -half],
+        ])
+    };
+    let secs = [
+        (-0.8, 13.6, 16.329),
+        (0.4, 12.4, 15.129),
+        (1.4, 12.4, 14.129),
+        (3.4, 12.4, 14.129),
+        (3.8, 12.0, 13.729),
+    ];
+    let body = Node::Place {
+        item: Box::new(Node::Loft {
+            secs: secs.iter().map(|s| (s.0, eight(s.1, s.2))).collect(),
+        }),
+        m: [1.0, 0.0, 0.0, x, 0.0, 0.0, 1.0, y, 0.0, -1.0, 0.0, z],
+    };
+    let run = 7.0;
+    let rest = cut(
+        body,
+        vec![
+            // The slot behind the thin wall, the room in front of it, and a
+            // little off its outside so it carries no weight.
+            bar(x - run, y - 3.0, z - SKIN_IN - 0.8, x + run, y + 6.0, z - SKIN_IN),
+            bar(x - run, y - 3.0, z - 20.0, x + run, y + 1.0, z - SKIN_IN),
+            bar(x - run, y - 3.0, z - 20.0, x + run, y + 6.0, z - 12.25),
+        ],
+    );
+    let lip = |half: f64, on: f64, p: &[P2]| {
+        prism(
+            Axis::X,
+            x - half,
+            2.0 * half,
+            Loop::poly(&p.iter().map(|p| [y + p[0], z + on * p[1]]).collect::<Vec<_>>()),
+        )
+    };
+    // Their fronts follow the slope inside the opening, which is about 35 degrees.
+    fuse(vec![
+        rest,
+        lip(
+            6.4,
+            1.0,
+            &[[1.41, 11.5], [3.6, 11.5], [3.6, 12.5], [3.05, 13.05], [2.34, 13.05], [1.41, 12.4]],
+        ),
+        lip(
+            3.5,
+            -1.0,
+            &[[1.19, 11.9], [3.45, 11.9], [3.45, 12.25], [2.9, 12.8], [1.98, 12.8], [1.19, 12.25]],
+        ),
+    ])
+}
+
 impl Hang {
     pub fn on(&self) -> bool {
-        matches!(self.hang.as_str(), "screws" | "cleat" | "peg")
+        matches!(self.hang.as_str(), "screws" | "cleat" | "peg" | "skadis" | "opengrid" | "magnets")
     }
 
     /// How much deeper the plate makes a holder.
     pub fn thick(&self) -> f64 {
-        if self.hang == "screws" { 5.0 } else { 7.0 }
+        match self.hang.as_str() {
+            "screws" => 5.0,
+            "magnets" => (magnets::size(self.steel_d, self.steel_h).1 + 1.6).max(4.0),
+            _ => 7.0,
+        }
     }
 
     fn cleat(&self) -> f64 {
@@ -109,6 +233,24 @@ impl Hang {
         }
     }
 
+    fn slotted(&self) -> f64 {
+        if self.slot_t.is_finite() {
+            self.slot_t.clamp(2.0, 8.0)
+        } else {
+            5.0
+        }
+    }
+
+    /// From one opening in the board to the next, where that matters.
+    fn pitch(&self) -> Option<f64> {
+        match self.hang.as_str() {
+            "peg" => Some(PITCH),
+            "skadis" => Some(SLOTS),
+            "opengrid" => Some(CELLS),
+            _ => None,
+        }
+    }
+
     /// From the top of a pegboard hook down to its upper hole. Any higher and
     /// it would hit the board as it swings in.
     fn drop(&self) -> f64 {
@@ -121,6 +263,7 @@ impl Hang {
             // The screws go in above the body, where a driver reaches them.
             return (b.top + 20.0).max(40.0);
         }
+        // Tall enough for two rows of magnets too, so the load doesn't tip it off.
         let least = 46.0;
         if b.top - b.under >= least {
             b.top - b.under
@@ -145,14 +288,14 @@ impl Hang {
             }
             (0..n).map(|k| a + (b - a) * k as f64 / (n - 1) as f64).collect()
         };
-        if self.hang != "peg" {
+        let Some(pitch) = self.pitch() else {
             return spans.iter().map(|(a, b)| ends(a + room, b - room)).collect();
-        }
+        };
         // Every hook of a holder must meet the same row of holes.
         let holes = |a: f64, b: f64, at: f64| -> (i64, i64) {
             (
-                ((a + room - at) / PITCH - 1e-6).ceil() as i64,
-                ((b - room - at) / PITCH + 1e-6).floor() as i64,
+                ((a + room - at) / pitch - 1e-6).ceil() as i64,
+                ((b - room - at) / pitch + 1e-6).floor() as i64,
             )
         };
         let score = |at: f64| {
@@ -166,7 +309,7 @@ impl Hang {
         let mid = (spans[0].0 + spans[spans.len() - 1].1) / 2.0;
         let mut best = mid;
         for k in std::iter::once(5).chain(0..10) {
-            let at = mid + k as f64 * PITCH / 10.0;
+            let at = mid + k as f64 * pitch / 10.0;
             if score(at) > score(best) {
                 best = at;
             }
@@ -176,24 +319,28 @@ impl Hang {
             .map(|(a, b)| {
                 let (i, j) = holes(*a, *b, best);
                 let mut at = if j < i {
-                    // Too narrow to choose, so this hook keeps to its middle.
-                    return vec![(a + b) / 2.0];
+                    // None of its places meets an opening.
+                    return vec![];
                 } else if j == i {
                     vec![i]
                 } else {
                     vec![i, j]
                 };
-                if j - i > 7 {
+                if (j - i) as f64 * pitch > 180.0 {
                     at.insert(1, (i + j) / 2);
                 }
-                at.into_iter().map(|k| best + k as f64 * PITCH).collect()
+                at.into_iter().map(|k| best + k as f64 * pitch).collect()
             })
             .collect()
     }
 
     /// One hook with its middle at `x`, the plate's back at `y` and its top at `z`.
     fn hook(&self, x: f64, y: f64, z: f64, plate: f64) -> Node {
-        let long = (plate - 4.0).min(if self.hang == "peg" { 60.0 } else { 44.0 });
+        let long = match self.hang.as_str() {
+            "opengrid" => SNAP + SKIN_IN - 0.05,
+            "cleat" => (plate - 4.0).min(44.0),
+            _ => (plate - 4.0).min(60.0),
+        };
         let tail = prism(
             Axis::Z,
             z - long,
@@ -220,8 +367,9 @@ impl Hang {
             ]);
             return fuse(vec![cut(tail, vec![flush]), prism(Axis::X, x - WIDE, 2.0 * WIDE, tongue)]);
         }
-        let (b, d) = (self.board(), self.hole());
-        let k = d / 6.35;
+        if self.hang == "opengrid" {
+            return fuse(vec![snap(x, y + 1.0, z - SNAP), tail]);
+        }
         let web = 3.2;
         let flange = Loop::poly(&[
             [y + 0.2, z - long + 0.5],
@@ -229,6 +377,19 @@ impl Hang {
             [y + web, z - 0.5],
             [y + 0.2, z - 0.5],
         ]);
+        if self.hang == "skadis" {
+            let mut all = vec![tail, prism(Axis::X, x - WIDE, 2.0 * WIDE, flange)];
+            // The neck rests on the bottom of its slot. A second one goes in the
+            // slot below when the plate reaches that far.
+            let rest = z - 8.0;
+            all.push(tab(x - WIDE, y, rest, web, self.slotted()));
+            if long > SLOTS + 9.0 {
+                all.push(tab(x - WIDE, y, rest - SLOTS, web, self.slotted()));
+            }
+            return fuse(all);
+        }
+        let (b, d) = (self.board(), self.hole());
+        let k = d / 6.35;
         // The upper peg is part of a ring, so it swings in through its hole.
         // It is made as thick as the hole lets a ring that size be.
         let r = RING;
@@ -300,7 +461,14 @@ impl Hang {
             return Err("A piece is too narrow to hang on a wall. Use fewer pieces.".into());
         }
         let back = y + t;
-        let spots = self.spots(&spans);
+        let spots = if self.hang == "magnets" {
+            vec![vec![]; spans.len()]
+        } else {
+            self.spots(&spans)
+        };
+        if self.hang != "magnets" && spots.iter().any(|s| s.is_empty()) {
+            return Err("A piece is too narrow to meet an opening in the board. Use fewer pieces.".into());
+        }
         let mut hooks: Vec<P2> = vec![];
         for ((k, (x0, x1)), spots) in at.iter().zip(&spans).zip(&spots) {
             // A hair in from the sides, so no two faces lie in one plane.
@@ -323,7 +491,7 @@ impl Hang {
                 front = y + 0.3;
                 plate = cut(plate, vec![bar(x0 - 5.0, y - b.lap - 1.0, b.top - 0.7, x1 + 5.0, front, h + 1.0)]);
             }
-            let tools = spots
+            let mut tools: Vec<Node> = spots
                 .iter()
                 .map(|&x| {
                     if self.hang == "screws" {
@@ -355,6 +523,14 @@ impl Hang {
                     )
                 })
                 .collect();
+            if self.hang == "magnets" {
+                let (across, deep) = magnets::size(self.steel_d, self.steel_h);
+                let at = magnets::spread([x0, 0.0, x1, h], across / 2.0, 2.5, 70.0, &|_, _| true);
+                if at.is_empty() {
+                    return Err("The back is too small for magnets this wide.".into());
+                }
+                tools.extend(magnets::behind(&at, across, deep, back));
+            }
             let body = parts[*k].node.clone();
             parts[*k].node = cut(fuse(vec![body, plate]), tools);
         }
@@ -366,7 +542,7 @@ impl Hang {
                 copies: hooks[1..].iter().map(|p| [p[0] - x, 0.0, 0.0]).collect(),
                 node: self.hook(x, back, z, h),
                 color: None,
-                bed: Some(SIDE),
+                bed: Some(if self.hang == "opengrid" { FLAT } else { SIDE }),
                 motion: None,
             });
         }
@@ -401,6 +577,24 @@ impl Hang {
                 "Hangs on boards {} thick with their top edge cut at 45°. Set the {many} on the board, then slide the holder down onto them.",
                 both(self.cleat())
             ),
+            "skadis" => format!(
+                "Fits SKÅDIS boards {} thick, with slots 5 by 15 mm. Push the {many} in level and let {} drop, then slide the holder down onto {}. It needs 5 mm (0.197 in) free behind the board.",
+                both(self.slotted()),
+                if n == 1 { "it" } else { "them" },
+                if n == 1 { "it" } else { "them" }
+            ),
+            "opengrid" => format!(
+                "Fits openGrid Full and Lite boards. Put the lip at the top of each snap in first, then press the bottom until it clicks. Slide the holder down onto the {}.",
+                if n == 1 { "snap".to_string() } else { format!("{n} snaps") }
+            ),
+            "magnets" => {
+                let (across, deep) = magnets::size(self.steel_d, self.steel_h);
+                format!(
+                    "Glue magnets into the pockets in the back, {} wide and {} deep. On smooth steel they slide at a fraction of their rated pull, and thin rubber between helps.",
+                    both(across),
+                    both(deep)
+                )
+            }
             _ => format!(
                 "Fits holes {} mm ({} in) wide, 25.4 mm (1 in) apart, and needs 10 mm (0.394 in) free behind the board. Swing the {many} into the board, then slide the holder down onto them.",
                 trim(self.hole(), 2),
@@ -408,9 +602,11 @@ impl Hang {
             ),
         }));
         if n > 0 {
-            notes.push(info(
-                "Print the hooks lying on their sides, as exported. That is where they are strongest.",
-            ));
+            notes.push(info(if self.hang == "opengrid" {
+                "Print the snaps as exported, with the side that goes into the board on the bed. PETG bends better than PLA."
+            } else {
+                "Print the hooks lying on their sides, as exported. That is where they are strongest."
+            }));
         }
         notes.push(info(
             "Load it with more than it will carry and leave it a day before you trust it over anything.",
@@ -441,7 +637,7 @@ mod tests {
     fn a_back_adds_its_own_depth_and_keeps_to_the_depth_asked_for() {
         let d = |r: &Rack| build(&Design::Socket(r.clone())).unwrap().size[1];
         let plain = d(&set("none", "8-19"));
-        for hang in ["screws", "cleat", "peg"] {
+        for hang in ["screws", "cleat", "peg", "skadis", "opengrid", "magnets"] {
             let mut r = set(hang, "8-19");
             assert!((d(&r) - plain - r.wall.thick()).abs() < 1e-6, "{hang}");
             r.depth = 90.0;
@@ -456,6 +652,32 @@ mod tests {
         let o = build(&Design::Socket(r)).unwrap();
         assert!(!o.notes.iter().any(|n| n.text.contains("Gridfinity")));
         assert_eq!(o.parts.last().unwrap().name, HOOK);
+    }
+
+    #[test]
+    fn magnets_go_in_the_back_of_a_wall_holder_and_not_underneath() {
+        let mut r = set("magnets", "8-19");
+        r.base.magnets = true;
+        let o = build(&Design::Socket(r)).unwrap();
+        assert!(o.notes.iter().any(|n| n.text.contains("in the back")));
+        assert!(!o.notes.iter().any(|n| n.text.contains("underneath")));
+        assert!(o.parts.iter().all(|p| p.name != HOOK));
+    }
+
+    #[test]
+    fn hooks_keep_to_the_openings_of_their_board() {
+        for (hang, pitch) in [("skadis", 40.0), ("opengrid", 28.0)] {
+            let h = Hang {
+                hang: hang.into(),
+                ..Hang::default()
+            };
+            let at = h.spots(&[(0.0, 110.0), (110.2, 310.2)]).concat();
+            assert!(at.len() >= 4, "{hang}: {at:?}");
+            for x in &at {
+                let k = (x - at[0]) / pitch;
+                assert!((k - k.round()).abs() < 1e-6, "{hang}: {at:?}");
+            }
+        }
     }
 
     #[test]

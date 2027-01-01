@@ -354,7 +354,7 @@ impl Rack {
         let all = |f: &dyn Fn(usize) -> f64| (0..nom.len()).map(f).fold(0.0, f64::max);
         let deepest = all(&deep);
         let tip = self.tip_up;
-        let floor = if self.base.grid() { 7.0 } else { 1.6 };
+        let floor = self.ground(1.6);
         let ridge = floor + deepest + if tip { DIP } else { 0.0 };
         let top = ridge + RISE;
 
@@ -402,7 +402,8 @@ impl Rack {
         if self.sizing {
             return Out::sized(w, d);
         }
-        let (mut solids, holes) = self.base.build(nx, ny, &mut notes);
+        let (mut solids, mut holes) = self.base.build(nx, ny, &mut notes);
+        holes.extend(self.glued(w, d, &[], &mut notes));
         solids.extend(self.block(w, d, &[(-d / 2.0, top)], self.base.z0()));
 
         let lip = e.most((gap - 0.6) / 2.0).most(1.1);

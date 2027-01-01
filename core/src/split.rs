@@ -290,6 +290,19 @@ pub fn sockets(all: &Pieces, k: usize, ys: &[f64], h: f64) -> Vec<Node> {
     out
 }
 
+/// A circle around each of those, from the middle of its opening.
+pub const DOOR: f64 = 6.0;
+
+/// Where nothing else can go in the bottom of piece `k`: x, y and radius.
+pub fn doors(all: &Pieces, k: usize, ys: &[f64]) -> Vec<[f64; 3]> {
+    let w = all.list[k].w / 2.0;
+    [(-w, k > 0), (w, k + 1 < all.list.len())]
+        .iter()
+        .filter(|s| s.1)
+        .flat_map(|s| ys.iter().map(|y| [s.0, *y, DOOR]))
+        .collect()
+}
+
 /// Two links on a deep holder, one on a shallow one.
 pub fn spots(d: f64) -> Vec<f64> {
     if d > 45.0 { vec![-d / 4.0, d / 4.0] } else { vec![0.0] }
