@@ -1,12 +1,15 @@
 import * as T from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
-import type { MeshData, Motion, P2, P3, Rect, Shown } from './engine/types.ts'
+import type { MeshData, Motion, P2, P3, Rect, Shown, Zone } from './engine/types.ts'
+
+/** Says what color a section has, if it has one. */
+export type Paint = (s: { zone?: Zone }) => string | undefined
 
 export interface ViewOptions { tools: boolean; edges: boolean; section: boolean; sizes: boolean }
 export interface Pose { x: number; y: number; z: number; turn: number; w: number; d: number }
 /** A design standing in the drawer. Only organizers with an id can be moved. */
-export interface Stood { id?: string; shown: Shown[]; pose: Pose; h?: number }
+export interface Stood { id?: string; shown: Shown[]; pose: Pose; h?: number; paint?: Paint }
 /** A box standing in for a bin while it is drawn or resized. The first is the one in hand. */
 export interface Ghost {
   id?: string; rect: Rect; z: number; h: number; ok: boolean; text?: string
@@ -231,14 +234,20 @@ export class Viewport {
     return g
   }
 
-  #make(shown: Shown[], id: string | undefined, guess: boolean): T.Group {
+  #make(shown: Shown[], id: string | undefined, guess: boolean, paint?: Paint): T.Group {
     const out = new T.Group()
+    // What is joined to a lid is lifted off with it.
+    let up = 0
+    // Outlines around every groove would hide the color that fills them.
+    const busy = new Set<Shown>()
+    shown.forEach((s, k) => { if (s.zone === 'pattern') busy.add(s).add(shown.slice(0, k).findLast(o => o.role !== 'label' && o.role !== 'rim')!) })
     for (const s of shown) for (const c of [[0, 0, 0], ...(s.copies ?? [])]) {
+      if (s.role !== 'label' && s.role !== 'rim') up = s.role === 'lid' && !guess ? 22 : 0
       const m = new T.Mesh(this.#geometry(s.mesh), new T.MeshStandardMaterial())
-      m.userData = { role: s.role, row: s.row, id, color: s.color }
-      m.position.set(c[0], c[1], c[2] + (s.role === 'lid' && !guess ? 22 : 0))
+      m.userData = { role: s.role, row: s.row, id, color: s.role === 'tool' ? undefined : paint ? paint(s) : s.color }
+      m.position.set(c[0], c[1], c[2] + up)
       out.add(m)
-      const e = s.role !== 'tool' && s.role !== 'label' && this.#edges(s, guess)
+      const e = s.role !== 'tool' && s.role !== 'label' && !busy.has(s) && this.#edges(s, guess)
       if (s.motion) m.userData.travel = { ...s.motion, from: m.position.clone() }
       if (e) { const l = new T.LineSegments(e, new T.LineBasicMaterial({ transparent: true })); l.position.copy(m.position); l.userData = { role: 'edge', travel: m.userData.travel }; out.add(l) }
     }
@@ -258,10 +267,10 @@ export class Viewport {
 
   /** One design on its own. */
   /** `beside` puts copies around it, to show how they fit together. */
-  show(shown: Shown[], size: P3, guess = false, beside: { at: P3; turn: boolean }[] = []) {
+  show(shown: Shown[], size: P3, guess = false, beside: { at: P3; turn: boolean }[] = [], paint?: Paint) {
     this.#frame = this.#mark = null; this.#ghost([])
     this.#group.position.set(0, 0, 0)
-    const alone = this.#make(shown, undefined, guess); alone.userData.id = ALONE
+    const alone = this.#make(shown, undefined, guess, paint); alone.userData.id = ALONE
     const others = beside.map(n => { const g = this.#make(shown, undefined, guess); g.position.set(...n.at); if (n.turn) g.rotation.z = Math.PI; g.traverse(o => { o.userData.beside = true; delete o.userData.travel }); return g })
     this.#swap([alone, ...others], new Set(shown.map(s => s.mesh)), size)
   }
@@ -281,7 +290,7 @@ export class Viewport {
 
   /** A drawer and everything standing in it. */
   drawer(size: P3, all: Stood[]) {
-    const [w, d, h] = size, next: T.Object3D[] = all.map(s => { const g = this.#make(s.shown, s.id, true); g.userData.id = s.id
+    const [w, d, h] = size, next: T.Object3D[] = all.map(s => { const g = this.#make(s.shown, s.id, true, s.paint); g.userData.id = s.id
       // A plain box holds the place until the real shape is ready.
       if (!s.shown.length && s.h) { const m = new T.Mesh(new T.BoxGeometry(s.pose.w, s.pose.d, s.h), new T.MeshStandardMaterial()); m.position.z = s.h / 2; m.userData = { role: 'wait', id: s.id }; g.add(m) }
       stand(g, s.pose); return g })
@@ -312,10 +321,14 @@ export class Viewport {
         const m = o.material as T.MeshStandardMaterial, tool = role === 'tool'
         if (role === 'drawer') { m.color.set(d ? 0x2a2c31 : 0xc9cfd6); m.roughness = 1; return }
         const on = tool && !id && o.userData.row === this.#row && this.#row !== null
-        const wrong = held ? held === 'bad' : id && this.#bad.has(id)
+        const wrong = held ? held === 'bad' : id && this.#bad.has(id), own: string | undefined = o.userData.color, mine = !!id && id === this.#id
         o.visible = !tool || this.#opt.tools
-        m.color.set(on ? (d ? 0x9cc3dd : 0x3b7ba0) : tool ? (d ? 0x9ba0a6 : 0x9aa1a8) : wrong ? (d ? 0xd9776f : 0xe08a83) : id && id === this.#id ? (d ? 0x7fa9c4 : 0x8fb9d1)
-          : role === 'label' ? 0x457b9d : role === 'rim' ? o.userData.color ?? 0xe8702a : role === 'foam' ? o.userData.color ?? 0x2a2c30 : role === 'lid' || role === 'divider' || role === 'part' ? (d ? 0x8f98a3 : 0xc3ccd4) : role === 'plate' ? (d ? 0x7c828b : 0xb4bcc5) : d ? 0xb4b9c0 : 0xe4e7ea)
+        m.color.set(on ? (d ? 0x9cc3dd : 0x3b7ba0) : tool ? (d ? 0x9ba0a6 : 0x9aa1a8) : wrong ? (d ? 0xd9776f : 0xe08a83) : own ? own : mine ? (d ? 0x7fa9c4 : 0x8fb9d1)
+          : role === 'foam' ? 0x2a2c30 : role === 'lid' || role === 'divider' || role === 'part' ? (d ? 0x8f98a3 : 0xc3ccd4) : role === 'plate' ? (d ? 0x7c828b : 0xb4bcc5) : d ? 0xb4b9c0 : 0xe4e7ea)
+        // The lights would wash a picked color out, next to its swatch.
+        if (own && !on && !wrong) m.color.multiplyScalar(0.68)
+        // Its colors still show while it is selected.
+        m.emissive.set(own && mine && !wrong ? (d ? 0x1d4560 : 0x17405c) : 0)
         if (o.userData.beside) m.color.set(d ? 0x565b63 : 0xc2c9d0)
         m.metalness = tool ? 0.85 : 0; m.roughness = tool ? 0.34 : role === 'foam' ? 0.95 : 0.72
         const side = this.#opt.section ? T.DoubleSide : T.FrontSide

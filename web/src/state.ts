@@ -1,5 +1,6 @@
 import type { Base, Bin, Block, Boxed, Cutter, Design, Drawer, Foam, Four, Moved, Output, P4, Rack, Rect, ResolvedRow, Row, Stood, ToolSet } from './engine/types.ts'
 import type { Core } from './engine/core.ts'
+import { shaped } from './colors.ts'
 
 export type DesignKind = Design['kind']
 export type Kind = DesignKind | 'drawer' | 'foam' | 'box'
@@ -57,9 +58,9 @@ export function called(d: Design, unit: Unit): string {
 }
 
 const outputs = new Map<string, Output | string>()
-/** Builds a design once, and remembers it. Returns the reason when it can't. */
-export function made(core: Core, d: Design): Output | string {
-  const key = JSON.stringify(d)
+/** Builds a design once, and remembers it. Returns the reason when it can't. Another shade of a color is the same design. */
+export function made(core: Core, full: Design | ({ kind: 'box' } & Boxed)): Output | string {
+  const d = shaped(full), key = JSON.stringify(d)
   let o = outputs.get(key)
   if (o === undefined) {
     try { o = core.build(d) } catch (e) { o = (e as Error).message }
@@ -106,9 +107,6 @@ export function settle(core: Core, p: Project, only?: string): Project {
 
 const cells = (mm: number, b: { pitch: number; clearance: number }) => Math.max(0.5, Math.round((mm + b.clearance) / b.pitch * 2) / 2)
 const tidy = (mm: number) => +mm.toFixed(3)
-
-/** The same design with no separate rim, for files that hold one color. */
-export const plainRim = (d: Design): Design => ({ ...d, rim_on: false })
 
 /** Puts an organizer on the drawer's grid. A flat bin becomes the whole cells it covers. */
 function feet<D extends Design>(d: D, drawer: Pick<Drawer, 'pitch'>, up = false): D {

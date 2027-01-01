@@ -5,6 +5,7 @@ pub mod bin;
 pub mod blocks;
 pub mod bounds;
 pub mod boxes;
+pub mod colors;
 pub mod cutter;
 pub mod drawer;
 pub mod foam;
@@ -70,6 +71,10 @@ pub struct Output {
     pub swap: Option<f64>,
     /// Height of the filament change that starts the colored rim.
     pub rim: Option<f64>,
+    /// Where the base's own color ends.
+    pub base: Option<f64>,
+    /// Every section here that can have a color.
+    pub zones: Vec<&'static str>,
     pub notes: Vec<Note>,
     /// Where others like it go beside it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -117,7 +122,37 @@ fn hung(d: &Design) -> Option<Design> {
     })
 }
 
+/// Labels in a color of their own stand on the body, or fill what is sunk.
+fn lettered(d: &Design) -> Option<Design> {
+    let on = |p: &colors::Colors, style: &mut String, bin: bool| {
+        // A bin's labels always show.
+        let now = if bin && style == "none" { "raised" } else { style.as_str() };
+        let to = match now {
+            _ if !p.colors.contains_key("text") => now,
+            "raised" => "top",
+            "engraved" => "inlay",
+            _ => now,
+        };
+        if to == style {
+            return false;
+        }
+        *style = to.to_string();
+        true
+    };
+    let mut d = d.clone();
+    let changed = match &mut d {
+        Design::Bin(b) => on(&b.paint, &mut b.label_style, true),
+        Design::Socket(r) | Design::Wrench(r) | Design::Collet(r) | Design::Cutter(r) | Design::Hand(r) | Design::Slant(r) | Design::Rail(r) | Design::Steps(r) => {
+            on(&r.paint, &mut r.label_style, false)
+        }
+        Design::Box(_) => false,
+    };
+    changed.then_some(d)
+}
+
 pub fn build(d: &Design) -> Result<Output, String> {
+    let own = lettered(d);
+    let d = own.as_ref().unwrap_or(d);
     let ready = hung(d);
     let d = ready.as_ref().unwrap_or(d);
     let (mut parts, mut refs, rows, mut size, mut notes, swap, tall, rim, body) = match d {
@@ -140,8 +175,30 @@ pub fn build(d: &Design) -> Result<Output, String> {
             (o.parts, o.refs, o.rows, o.size, o.notes, o.swap, o.tall, &r.rim, body)
         }
         Design::Box(b) => {
-            let o = b.build()?;
-            return Ok(Output { parts: o.parts, refs: vec![], rows: vec![], size: o.size, reach: o.reach, top: o.size[2], swap: None, rim: None, notes: o.notes, nest: o.nest });
+            let mut o = b.build()?;
+            let mut zones = b.paint.split(&mut o.parts, &mut o.notes);
+            // A case is a base and a lid already.
+            let base = if b.shape == "case" {
+                None
+            } else {
+                zones.insert("base");
+                let usual = o.parts.iter().filter(|p| p.zone == "body").map(|p| bounds::of(&p.node)[1][2]).fold(0.0, f64::max);
+                b.paint.stand(&mut o.parts, b.foot(), usual, &mut o.notes)
+            };
+            return Ok(Output {
+                parts: o.parts,
+                refs: vec![],
+                rows: vec![],
+                size: o.size,
+                reach: o.reach,
+                top: o.size[2],
+                swap: None,
+                rim: None,
+                base,
+                zones: colors::sorted(&zones),
+                notes: o.notes,
+                nest: o.nest,
+            });
         }
     };
     if ready.is_some() {
@@ -162,7 +219,18 @@ pub fn build(d: &Design) -> Result<Output, String> {
     }
     // Blocks come in several heights, so one rim height can't suit them.
     let plain = matches!(d, Design::Wrench(r) | Design::Hand(r) if r.hold == "blocks");
+    let (paint, foot) = match d {
+        Design::Bin(b) => (&b.paint, b.base.foot()),
+        Design::Socket(r) | Design::Wrench(r) | Design::Collet(r) | Design::Cutter(r) | Design::Hand(r) | Design::Slant(r) | Design::Rail(r) | Design::Steps(r) => (&r.paint, r.base.foot()),
+        Design::Box(_) => unreachable!(),
+    };
+    let mut zones = paint.split(&mut parts, &mut notes);
+    zones.insert("base");
+    if !plain {
+        zones.insert("rim");
+    }
     let rim = if plain { None } else { rim.paint(&mut parts, body.0, body.1, &mut notes) };
+    let base = paint.stand(&mut parts, foot, rim.unwrap_or(body.1), &mut notes);
     // Pieces of one holder have much the same to say.
     let mut said = std::collections::HashSet::new();
     notes.retain(|n| said.insert(n.text.clone()));
@@ -177,6 +245,8 @@ pub fn build(d: &Design) -> Result<Output, String> {
         top: tall.map_or(hi[2], |t| t.max(size[2])),
         swap,
         rim,
+        base,
+        zones: colors::sorted(&zones),
         notes,
         nest: vec![],
     })

@@ -5,6 +5,7 @@
 //! place, so what is shown is what is held.
 
 use crate::bin::Base;
+use crate::colors::{Colors, mark};
 use crate::magnets;
 use crate::rails::channel;
 use crate::recipe::*;
@@ -135,6 +136,8 @@ pub struct Rack {
     #[serde(flatten)]
     pub rim: Rim,
     #[serde(flatten)]
+    pub paint: Colors,
+    #[serde(flatten)]
     pub wall: Hang,
 }
 
@@ -157,7 +160,7 @@ impl Default for Rack {
             points: 6,
             drive: 9.525,
             hold_magnet: false,
-            label_style: "top".into(),
+            label_style: "raised".into(),
             font: "plex".into(),
             label_size: 5.0,
             label_turn: "auto".into(),
@@ -198,6 +201,7 @@ impl Default for Rack {
             group: vec![],
             sizing: false,
             rim: Rim::default(),
+            paint: Colors { colors: BTreeMap::from([("text".into(), "#457b9d".into())]), base_h: 0.0 },
             wall: Hang::default(),
         }
     }
@@ -579,14 +583,14 @@ impl Rack {
             };
             let at = |z: f64, h: f64| t.turned(g.x, g.y, z, h, g.turn);
             match self.label_style.as_str() {
-                "engraved" => down.push(at(g.z - RAISE, 1.1)),
+                "engraved" => down.push(mark("text", at(g.z - RAISE, 1.1))),
                 "inlay" => {
                     down.push(at(g.z - RAISE, 1.1));
                     up.push(at(g.z - RAISE, RAISE));
                 }
                 "top" => up.push(at(g.z, RAISE)),
                 "none" => {}
-                _ => up.push(at(g.z - 0.3, RAISE + 0.3)),
+                _ => up.push(mark("text", at(g.z - 0.3, RAISE + 0.3))),
             }
         }
         if small && self.label_style != "none" {
@@ -609,6 +613,7 @@ impl Rack {
                     count: 1,
                     copies: vec![],
                     node: fuse(up),
+                    zone: "",
                     color: None,
                     bed: None,
                     motion: None,
@@ -626,6 +631,7 @@ impl Rack {
                 count: 1,
                 copies: vec![],
                 node: body,
+                zone: "",
                 color: None,
                 bed: None,
                 motion: None,

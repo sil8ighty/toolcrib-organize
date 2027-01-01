@@ -153,6 +153,13 @@ pub enum Node {
         item: Box<Node>,
         m: [f64; 12],
     },
+    /// A section that can have its own color. See colors.rs, which takes these
+    /// out again before a recipe is handed on.
+    #[serde(skip)]
+    Mark {
+        zone: &'static str,
+        item: Box<Node>,
+    },
 }
 
 pub fn cyl(x: f64, y: f64, z: f64, r: f64, h: f64) -> Node {
@@ -281,6 +288,8 @@ pub struct Part {
     /// Where the other copies go, relative to the first.
     pub copies: Vec<[f64; 3]>,
     pub node: Node,
+    /// Which section it is, from `ZONES` in colors.rs. Empty for the usual one.
+    pub zone: &'static str,
     /// Its own color, when the user picked one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,

@@ -4,6 +4,7 @@
 
 use crate::bin::{Base, LIP, R_OUT, lip_cut};
 use crate::bounds;
+use crate::colors::{Colors, mark};
 use crate::magnets::{self, Glue};
 use crate::recipe::*;
 use crate::shape::{Face, Path, Shape};
@@ -32,6 +33,8 @@ pub struct Boxed {
     pub tipout: TipOut,
     pub case: Case,
     pub chest: Chest,
+    #[serde(flatten)]
+    pub paint: Colors,
 }
 
 impl Default for Boxed {
@@ -42,6 +45,7 @@ impl Default for Boxed {
             tipout: TipOut::default(),
             case: Case::default(),
             chest: Chest::default(),
+            paint: Colors::default(),
         }
     }
 }
@@ -69,6 +73,11 @@ type Done = (Vec<Part>, Vec<Note>, Vec<Beside>);
 const APART: f64 = 0.5;
 
 impl Boxed {
+    /// How far up a colored base goes, unless asked.
+    pub fn foot(&self) -> f64 {
+        if self.shape == "chest" && self.chest.feet && !self.chest.hang.on() { crate::bin::FOOT } else { 3.0 }
+    }
+
     pub fn build(&self) -> Result<Made, String> {
         let (parts, notes, nest) = match self.shape.as_str() {
             "tipout" => self.tipout.build()?,
@@ -88,6 +97,13 @@ fn part(name: &str, role: &'static str, node: Node, bed: Option<[f64; 9]>, motio
         count: 1,
         copies: vec![],
         node,
+        zone: match name {
+            "Lid" => "lid",
+            "Bucket" => "bucket",
+            "Latch" => "latch",
+            _ if name.starts_with("Drawer ") => "drawer",
+            _ => "body",
+        },
         color: None,
         bed,
         motion,
@@ -372,7 +388,7 @@ impl Canister {
             }
         }
         if let Some(t) = letters(&self.font, &self.text, self.text_size, 1.5 * r, 0.9 * r, &mut notes) {
-            tools.push(t.solid(0.0, 0.0, h - CUT, CUT + 1.0));
+            tools.push(mark("text", t.solid(0.0, 0.0, h - CUT, CUT + 1.0)));
         }
         let lift = neck + 2.0;
         let lid_part = part(
@@ -673,7 +689,7 @@ impl TipOut {
                 patch = patch.and_then(|p| p.around(mid, [l.width, l.tall]));
                 // Raised where the lip keeps the front off the bed, and cut in where the bucket prints on its face.
                 if plain {
-                    all.push(Node::Place { item: Box::new(l.solid(0.0, 0.0, -0.3, 0.9)), m: ahead.frame(mid[0], mid[1]) });
+                    all.push(mark("text", Node::Place { item: Box::new(l.solid(0.0, 0.0, -0.3, 0.9)), m: ahead.frame(mid[0], mid[1]) }));
                 } else {
                     dents.extend(ahead.engrave(&l, mid[0], mid[1], CUT.min(t - 0.7)));
                 }
@@ -1084,7 +1100,7 @@ impl Case {
         }
         tools.extend(above);
         if let Some(l) = title {
-            tools.push(l.solid(0.0, 0.0, h - CUT, CUT + 1.0));
+            tools.push(mark("text", l.solid(0.0, 0.0, h - CUT, CUT + 1.0)));
         }
         let lid_node = cut(fuse(cap), tools);
 
@@ -1266,7 +1282,7 @@ impl Chest {
         for k in 0..n {
             let z = floor(k);
             let mut all = vec![slab(0.0, front + dl / 2.0, dw, dl, 1.0, z, tall)];
-            all.push(prism(
+            let handle = prism(
                 Axis::X,
                 -pull / 2.0,
                 pull,
@@ -1278,7 +1294,8 @@ impl Chest {
                     [front - PULL[0] + 2.0, z + 2.0],
                     [front + 0.5, z + 2.0],
                 ]),
-            ));
+            );
+            all.push(mark("pull", handle));
             let mut dents = vec![];
             for i in 0..cols {
                 for j in 0..rows {

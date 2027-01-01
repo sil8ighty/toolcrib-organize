@@ -5,6 +5,7 @@
 //! turns, counterclockwise seen from above.
 
 use crate::bin::cells;
+use crate::colors::Colors;
 use crate::magnets::SKIN;
 use crate::recipe::*;
 use crate::units::both;
@@ -52,6 +53,9 @@ pub struct Drawer {
     /// Pockets for magnets underneath, that hold the plate to a steel drawer.
     /// They take the place of the screws.
     pub under: bool,
+    /// The plates' color is the body's.
+    #[serde(flatten)]
+    pub paint: Colors,
 }
 
 impl Default for Drawer {
@@ -76,6 +80,7 @@ impl Default for Drawer {
             magnet_h: 2.4,
             screws: false,
             under: false,
+            paint: Colors::default(),
         }
     }
 }
@@ -754,6 +759,7 @@ impl Drawer {
                                 count: 1,
                                 copies: vec![],
                                 node,
+                                zone: "body",
                                 color: None,
                                 bed: None,
                                 motion: None,

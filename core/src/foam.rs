@@ -473,6 +473,7 @@ impl Foam {
             count: 1,
             copies: vec![],
             node,
+            zone: "body",
             color: Some(color.clone()),
             bed: None,
             motion: None,

@@ -541,6 +541,7 @@ impl Hang {
                 count: hooks.len(),
                 copies: hooks[1..].iter().map(|p| [p[0] - x, 0.0, 0.0]).collect(),
                 node: self.hook(x, back, z, h),
+                zone: "",
                 color: None,
                 bed: Some(if self.hang == "opengrid" { FLAT } else { SIDE }),
                 motion: None,

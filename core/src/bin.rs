@@ -3,6 +3,7 @@
 //! Dimensions follow the values the community sources agree on; see
 //! docs/research/gridfinity.md section 1.2.
 
+use crate::colors::{Colors, mark};
 use crate::magnets::{self, Glue};
 use crate::recipe::*;
 use crate::rim::Rim;
@@ -94,6 +95,10 @@ impl Base {
     /// Height where the body starts.
     pub fn z0(&self) -> f64 {
         if self.grid() { FOOT } else { 0.0 }
+    }
+    /// How far up a colored base goes, unless asked.
+    pub fn foot(&self) -> f64 {
+        if self.grid() { FOOT } else { 3.0 }
     }
     /// Pockets for magnets, when the bottom is flat.
     pub fn glue(&self) -> Glue {
@@ -298,6 +303,8 @@ pub struct Bin {
     #[serde(flatten)]
     pub rim: Rim,
     #[serde(flatten)]
+    pub paint: Colors,
+    #[serde(flatten)]
     pub wall_back: Hang,
 }
 
@@ -365,6 +372,7 @@ impl Default for Bin {
             edge: "chamfer".into(),
             edge_size: 1.0,
             rim: Rim::default(),
+            paint: Colors::default(),
             wall_back: Hang::default(),
         }
     }
@@ -571,7 +579,7 @@ impl Bin {
                         notes.push(warn(format!("The label \"{name}\" is only {} tall. Under 3 mm rarely prints cleanly.", both(cap))));
                     }
                     if let Some(t) = text::layout(&self.font, name, cap).filter(|_| cap > 1.5) {
-                        all.push(t.solid(0.0, long - 1.5 - t.tall / 2.0, PLATE - 0.3, 0.9));
+                        all.push(mark("text", t.solid(0.0, long - 1.5 - t.tall / 2.0, PLATE - 0.3, 0.9)));
                     }
                 }
                 let (s, y) = (deg(LEAN).sin(), at(k * n / count) + gap);
@@ -591,6 +599,7 @@ impl Bin {
                             0.0, cos, s, floor + lift,
                         ],
                     },
+                    zone: "",
                     color: None,
                     bed: None,
                     motion: None,
@@ -1105,7 +1114,7 @@ impl Bin {
         if !texts.is_empty() {
             let place = |z: f64, h: f64| texts.iter().map(|(t, x, y)| t.solid(*x, *y, z, h)).collect::<Vec<_>>();
             match self.label_style.as_str() {
-                "engraved" => body = cut(body, place(zt - raise, raise + 0.5)),
+                "engraved" => body = cut(body, place(zt - raise, raise + 0.5).into_iter().map(|n| mark("text", n)).collect()),
                 "inlay" => {
                     body = cut(body, place(zt - raise, raise + 0.5));
                     parts.push(Part {
@@ -1114,6 +1123,7 @@ impl Bin {
                         count: 1,
                         copies: vec![],
                         node: fuse(place(zt - raise, raise)),
+                        zone: "",
                         color: None,
                         bed: None,
                         motion: None,
@@ -1125,13 +1135,14 @@ impl Bin {
                     count: 1,
                     copies: vec![],
                     node: fuse(place(zt, raise)),
+                    zone: "",
                     color: None,
                     bed: None,
                     motion: None,
                 }),
                 _ => {
                     let mut all = vec![body];
-                    all.extend(place(zt - 0.3, raise + 0.3));
+                    all.extend(place(zt - 0.3, raise + 0.3).into_iter().map(|n| mark("text", n)));
                     body = fuse(all);
                 }
             }
@@ -1144,6 +1155,7 @@ impl Bin {
                 count: 1,
                 copies: vec![],
                 node: body,
+                zone: "",
                 color: None,
                 bed: None,
                 motion: None,
@@ -1207,6 +1219,7 @@ impl Bin {
                     count: n,
                     copies: xs[1..].iter().map(|x| [x - xs[0], 0.0, 0.0]).collect(),
                     node,
+                    zone: "",
                     color: None,
                     bed: None,
                     motion: None,
@@ -1225,11 +1238,12 @@ impl Bin {
                     if cap < 3.0 {
                         notes.push(warn(format!("The label card’s text is only {} tall. Under 3 mm rarely prints cleanly.", both(cap))));
                     }
-                    all.push(Node::Place {
+                    let letters = Node::Place {
                         item: Box::new(t.solid(0.0, 0.0, 0.0, 1.0)),
                         // Stands 0.7 mm proud of the card, still inside the front.
                         m: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, y + 0.3, 0.0, 1.0, 0.0, zs + (tall + 1.6) / 2.0],
-                    });
+                    };
+                    all.push(mark("text", letters));
                 }
             }
             parts.push(Part {
@@ -1238,6 +1252,7 @@ impl Bin {
                 count: 1,
                 copies: vec![],
                 node: fuse(all),
+                zone: "",
                 color: None,
                 bed: None,
                 motion: None,
@@ -1253,6 +1268,7 @@ impl Bin {
                     count: 1,
                     copies: vec![],
                     node: self.lid_node(w, d, h, &mut notes),
+                    zone: "",
                     color: None,
                     bed: None,
                     motion: None,
@@ -1628,7 +1644,7 @@ impl Bin {
         }
         let top = h + 0.01 + 2.6 + (3.8 + 2.0 * self.lid_fit.clamp(0.05, 1.0)) / 2.0 + 1.2;
         match text::layout(&self.font, s, cap) {
-            Some(t) if cap > 1.5 => cut(lid, vec![t.solid(0.0, 0.0, top - 0.6, 1.1)]),
+            Some(t) if cap > 1.5 => cut(lid, vec![mark("text", t.solid(0.0, 0.0, top - 0.6, 1.1))]),
             _ => lid,
         }
     }

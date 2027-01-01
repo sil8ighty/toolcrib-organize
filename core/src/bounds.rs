@@ -135,6 +135,7 @@ pub fn of(n: &Node) -> Box3 {
                 join(o, c)
             })
         }
+        Node::Mark { item, .. } => of(item),
         Node::Place { item, m } => {
             let (b, mut o) = (of(item), EMPTY);
             for k in 0..8usize {

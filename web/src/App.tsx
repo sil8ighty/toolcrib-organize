@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { BoxMode, shapes } from './BoxMode.tsx'
+import { modern } from './colors.ts'
 import { DesignMode } from './DesignMode.tsx'
 import { DrawerMode } from './DrawerMode.tsx'
 import { Drawers } from './Drawers.tsx'
@@ -51,10 +52,10 @@ function start(core: Core): Project {
 function open(core: Core, text: string, base: Project): Project {
   let f; try { f = JSON.parse(text) } catch { throw new Error('That is not an Organizer file') }
   if (f?.app !== 'toolcrib-organizer' || !f.project) throw new Error('That is not an Organizer file')
-  const q = f.project, merge = <T extends { base: object }>(a: T, b?: Partial<T>): T => ({ ...a, ...b, base: { ...a.base, ...b?.base } })
+  const q = f.project, merge = <T extends { base: object }>(a: T, b?: Partial<T>): T => ({ ...a, ...modern(b), base: { ...a.base, ...b?.base } })
   const dress = <T extends { texture: object }>(a: T, b?: Partial<T>): T => ({ ...a, ...b, texture: { ...a.texture, ...b?.texture } })
   const damaged = new Error('That file is damaged'), fresh = core.defaults()
-  const p: Project = { ...base, items: [], editing: null, ...q, bin: merge(base.bin, q.bin), socket: merge(base.socket, q.socket), wrench: merge(base.wrench, q.wrench), collet: merge(base.collet, q.collet), cutter: merge({ ...base.cutter, ...(q.cutter ? { by_group: false } : {}) }, q.cutter), hand: merge(base.hand, q.hand), slant: merge(base.slant, q.slant), rail: merge(base.rail, q.rail), steps: merge(base.steps, q.steps), drawer: { ...base.drawer, ...q.drawer }, foam: { ...fresh.foam, ...q.foam }, box: { ...fresh.box, ...q.box, canister: dress(fresh.box.canister, q.box?.canister), tipout: dress(fresh.box.tipout, q.box?.tipout), case: dress(fresh.box.case, q.box?.case), chest: dress(fresh.box.chest, q.box?.chest) } }
+  const p: Project = { ...base, items: [], editing: null, ...q, bin: merge(base.bin, q.bin), socket: merge(base.socket, q.socket), wrench: merge(base.wrench, q.wrench), collet: merge(base.collet, q.collet), cutter: merge({ ...base.cutter, ...(q.cutter ? { by_group: false } : {}) }, q.cutter), hand: merge(base.hand, q.hand), slant: merge(base.slant, q.slant), rail: merge(base.rail, q.rail), steps: merge(base.steps, q.steps), drawer: { ...base.drawer, ...modern(q.drawer) }, foam: { ...fresh.foam, ...q.foam }, box: { ...fresh.box, ...modern(q.box), canister: dress(fresh.box.canister, q.box?.canister), tipout: dress(fresh.box.tipout, q.box?.tipout), case: dress(fresh.box.case, q.box?.case), chest: dress(fresh.box.chest, q.box?.chest) } }
   // Collets are labeled by grip size now, so an old list of series starts over.
   if (Array.isArray(p.collet.sizes) && seriesNamed(p.collet)) { const s = core.tools().find(s => s.id === 'er20-metric')!; p.collet = fromSet(s, p.collet) }
   if (!kinds.some(k => k[0] === p.kind) || !['mm', 'in'].includes(p.unit) || p.printer?.length !== 3 || !p.printer.every(v => v >= 50 && v <= 2000) || !Array.isArray(p.items)) throw damaged
@@ -80,7 +81,7 @@ function open(core: Core, text: string, base: Project): Project {
     p.drawers = q.drawers.map((s: Shelf) => {
       if (typeof s?.id !== 'string' || seen.has(s.id) || typeof s.name !== 'string' || !Array.isArray(s.items)) throw damaged
       seen.add(s.id)
-      return { id: s.id, name: s.name.slice(0, 60), drawer: sound({ ...fresh.drawer, ...s.drawer }), items: checked(s.items) }
+      return { id: s.id, name: s.name.slice(0, 60), drawer: sound({ ...fresh.drawer, ...modern(s.drawer) }), items: checked(s.items) }
     })
     if (!seen.has(p.at)) throw damaged
   }

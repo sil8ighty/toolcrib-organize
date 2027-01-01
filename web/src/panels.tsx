@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import type { Base, Bin, EdgeStyle, Glue, Hang, Label, P4, Rack, Rim, Texture } from './engine/types.ts'
-import { Check, Color, Count, Entry, Length, Pick, Section, type Read } from './fields.tsx'
+import type { Base, Bin, EdgeStyle, Glue, Hang, Label, P4, Rack, Texture } from './engine/types.ts'
+import { Check, Count, Entry, Length, Pick, Section, type Read } from './fields.tsx'
 import { FontPick, TexturePick } from './looks.tsx'
 import { count, cutters, fmt, hangs, joined, rebase, splits, type RackKind, type Unit } from './state.ts'
 
@@ -68,7 +68,7 @@ export function WallFields<T extends Hang>({ value: h, set, unit, read, only, pi
   </Section>
 }
 
-const styles: [Label, string][] = [['raised', 'Raised'], ['top', 'Raised, 2-color'], ['inlay', 'Flush, 2-color'], ['engraved', 'Engraved']]
+const styles: [Label, string][] = [['raised', 'Raised'], ['engraved', 'Engraved']]
 const finishes: [EdgeStyle, string][] = [['sharp', 'Square'], ['chamfer', 'Chamfer'], ['round', 'Fillet']]
 
 function Edges<T extends { edge: EdgeStyle; edge_size: number }>({ value: v, set, unit, read, hint }: P<T> & { hint: string }) {
@@ -76,16 +76,6 @@ function Edges<T extends { edge: EdgeStyle; edge_size: number }>({ value: v, set
     <Pick label="Finish" value={v.edge} set={e => set({ ...v, edge: e }, 'edge')} options={finishes} />
     {v.edge !== 'sharp' && <Length unit={unit} read={read} label={v.edge === 'round' ? 'Fillet radius' : 'Chamfer size'} mm={v.edge_size} set={e => set({ ...v, edge_size: e }, 'edge_size')} min={0.2} max={3} hint={hint} />}
   </Section>
-}
-
-function RimFields<T extends Rim>({ value: v, set, unit, read }: P<T>) {
-  return <>
-    <Check label="Rim in its own color" on={v.rim_on} set={on => set({ ...v, rim_on: on })} hint="Prints the top edge in another filament, with one change" />
-    {v.rim_on && <>
-      <Color label="Color" value={v.rim_color} set={c => set({ ...v, rim_color: c }, 'rim_color')} />
-      <Length unit={unit} read={read} label="Color depth" mm={v.rim_h} set={h => set({ ...v, rim_h: h }, 'rim_h')} min={0.4} max={200} hint="How far down from the top the color goes" />
-    </>}
-  </>
 }
 
 const shares = (t: string) => { const v = t.split(/[,:\s]+/).filter(Boolean).map(Number); return v.length && v.length <= 24 && v.every(x => x > 0 && Number.isFinite(x)) ? v : null }
@@ -239,8 +229,7 @@ export function BinOutside({ value: b, set, unit, read, whole, sized }: P<Bin> &
       <Count label="Share of wall, %" value={Math.round(b.cutout_width * 100)} set={v => s('cutout_width')(v / 100)} min={10} max={90} step={5} />
       <Length {...L} label="Cutout depth" mm={b.cutout_depth} set={s('cutout_depth')} min={3} max={200} />
     </Section>
-    <Section title="Rim and lid" open sum={(b.lip === 'stack' ? 'Stackable' : 'Plain') + (b.rim_on ? ', colored' : '') + (b.lid === 'none' ? '' : ', lid')}>
-      <RimFields value={b} set={set} {...L} />
+    <Section title="Rim and lid" open sum={(b.lip === 'stack' ? 'Stackable' : 'Plain') + (b.lid === 'none' ? '' : ', lid')}>
       <Pick label="Shape" value={b.lip} set={s('lip')} options={[['stack', 'Stacking lip'], ['none', 'Plain']]} />
       <Pick label="Lid" value={b.lid} set={s('lid')} options={[['none', 'None'], ['flat', 'Flat'], ['stack', 'Stackable']]} />
       {b.lid !== 'none' && <Length {...L} label="Lid fit" mm={b.lid_fit} set={s('lid_fit')} min={0.05} max={1} hint="Gap on each side" />}
@@ -287,7 +276,6 @@ export function RackOutside({ kind, value: r, set, unit, read, printer, placed, 
       <Length {...L} label="Front to back" mm={r.fin_d} set={s('fin_d')} min={20} max={300} />
       <Length {...L} label="Thickness" mm={r.fin} set={s('fin')} min={1.2} max={12} />
       <Check label="Round notch" on={r.notch} set={s('notch')} hint="Room to reach in and pull one out" />
-      <Check label="Colored tips" on={r.rim_on} set={v => set({ ...r, rim_on: v, rim_h: v ? Math.max(r.rim_h, 8) : r.rim_h })} hint="Prints the tops in a second color, with one filament change" />
     </Section>}
     {kind === 'socket' && <Section title="Style" open>
       <Seg label="Style" value={down ? 'down' : 'lay'} set={s('hold')} options={[['lay', 'Standing'], ['down', 'Lying down']]} />
@@ -351,7 +339,6 @@ export function RackOutside({ kind, value: r, set, unit, read, printer, placed, 
       </>}
     </Section>}
     <Edges value={r} set={set} {...L} hint="Goes on outside edges, rails and pocket openings" />
-    {!blocks && <Section title="Rim" open={cutter} sum={r.rim_on ? 'Colored' : 'Plain'}><RimFields value={r} set={set} {...L} /></Section>}
     <Section title="Labels" sum={r.label_style === 'none' ? 'Off' : 'On'}>
       <Pick label="Style" value={r.label_style} set={s('label_style')} options={[...styles, ['none', 'None']]} />
       {r.label_style !== 'none' && <Length {...L} label="Text height" mm={r.label_size} set={s('label_size')} min={2} max={20} />}

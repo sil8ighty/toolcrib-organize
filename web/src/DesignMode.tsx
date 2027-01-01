@@ -1,15 +1,17 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { useBuild } from './build.ts'
-import { stl, threemf, together } from './engine/files.ts'
-import { prepare, slug, tooBig } from './engine/pack.ts'
-import type { Bin, Design, Rack, Rect, ToolSet } from './engine/types.ts'
+import { ColorFields, SpoolList } from './Colors.tsx'
+import { painter, plain, shade, spools } from './colors.ts'
+import { stl, threemf } from './engine/files.ts'
+import { prepare, slicerOf, slug, tooBig, type DrawerKind } from './engine/pack.ts'
+import type { Bin, Design, Output, Rack, Rect, ToolSet } from './engine/types.ts'
 import { Icon } from './fields.tsx'
 import { begin, Looks, startOf, StartPick, type Start } from './looks.tsx'
 import { BinInside, BinOutside, RackOutside } from './panels.tsx'
 import { download, Line, Name, Sheet, type Job, type Mode } from './shared.tsx'
 import { SizeTable } from './SizeTable.tsx'
 import { ThingTable } from './ThingTable.tsx'
-import { add, alter, bare, blocks, byName, called, count, cutters, design, fillUp, fmt, hangs, lifted, made, newShelf, openShelf, plainRim, printing, railed, shelves, splits, stretched, taller, type Built, type DesignKind } from './state.ts'
+import { add, alter, bare, blocks, byName, called, count, cutters, design, fillUp, fmt, hangs, lifted, made, newShelf, openShelf, printing, railed, shelves, splits, stretched, taller, type Built, type DesignKind } from './state.ts'
 import { ALONE, type Ghost, type Sides } from './viewport.ts'
 
 /** One bin or tool organizer, on its own or being changed inside a drawer. */
@@ -25,27 +27,27 @@ export function DesignMode({ core, p, set, view, read, show, menu, setMenu, mess
     setMessage(r.why); if (r.p !== p) set(r.p, tag && editing.id + tag)
     return r.why
   }
-  const built = useMemo<Built>(() => { try { return { out: core.build(d), error: null } } catch (e) { return { out: null, error: (e as Error).message } } }, [core, kind, editing?.design, p[kind]]) // eslint-disable-line
+  const built = useMemo<Built>(() => { const o = made(core, d); return typeof o === 'string' ? { out: null, error: o } : { out: o, error: null } }, [core, kind, editing?.design, p[kind]]) // eslint-disable-line
   const out = built.out
 
-  const { preview, exact, error, solids } = useBuild(out, !!job)
+  const { preview, exact, error, solids } = useBuild(out, !!job), known = out ?? preview?.out, zones = known?.zones ?? [], filled = known ? spools(known.parts.map(q => ({ zone: q.zone, color: shade(d, q.zone) }))) : []
 
   useEffect(() => { setFocus(null); setJob(null) }, [kind, p.editing])
   useEffect(() => { if (menu) setJob(null) }, [menu])
 
-  const drawn = useRef('')
+  const drawn = useRef(''), hues = JSON.stringify([d.colors, d.rim_on && d.rim_color])
   const empty = d.kind !== 'bin' && !d.sizes.length
   useEffect(() => {
     if (view && empty) { view.show([], [1, 1, 1]); drawn.current = ''; return }
     // Nothing of this kind was ever drawn, so don't leave the last kind up.
     if (view && !out && !preview) { view.show([], [1, 1, 1]); drawn.current = ''; return }
     if (!view || !preview) return
-    view.show(solids ? [...solids, ...preview.shown.filter(s => s.role === 'tool')] : preview.shown, preview.out.size)
+    view.show(solids ? [...solids, ...preview.shown.filter(s => s.role === 'tool')] : preview.shown, preview.out.size, false, [], painter(d))
     const at = kind + (p.editing ?? '')
     if (drawn.current !== at) { drawn.current = at; view.look('iso') }
     frame()
-  }, [view, preview, solids, empty]) // eslint-disable-line
-  useEffect(() => { view?.select(focus) }, [view, focus, preview, solids])
+  }, [view, preview, solids, empty, hues]) // eslint-disable-line
+  useEffect(() => { view?.select(focus) }, [view, focus, preview, solids, hues])
 
   const size = out?.size ?? (empty ? null : preview?.out.size) ?? [0, 0, 0], dims = size.map(show)
   // Anything can be pulled to size, or have a size typed over, right in the view.
@@ -102,18 +104,17 @@ export function DesignMode({ core, p, set, view, read, show, menu, setMenu, mess
   const inBlocks = useMemo(() => { const next = d.kind === 'hand' && d.hold !== 'blocks' ? { ...d, hold: 'blocks' as const } : null; return next && typeof made(core, next) !== 'string' ? next : null }, [core, d]) // eslint-disable-line
   const big = useMemo(() => preview ? tooBig(preview.shown, p.printer, flat, v => `${show(v)} ${p.unit}`) : [], [preview, p.printer, p.unit, flat]) // eslint-disable-line
 
-  const exportAs = async (k: '3mf' | 'step' | 'stl') => {
+  const exportAs = async (k: DrawerKind) => {
     if (!out || !preview || preview.out !== out) return
     setJob({ busy: 'Building and checking' })
-    const name = `toolcrib-${kind}-${size.map(v => Math.round(v)).join('x')}`, up = k.toUpperCase()
+    const name = `toolcrib-${kind}-${size.map(v => Math.round(v)).join('x')}`, up = k === 'prusa' ? '3MF' : k.toUpperCase()
     try {
       // One solid piece for STL, which can't hold colors.
-      const r = await prepare(k === 'stl' && out.rim !== null ? core.build(plainRim(d)).parts : out.parts, flat)
+      const r = await prepare(k === 'stl' ? (made(core, plain(d)) as Output).parts : out.parts, flat)
       if (r.ok) {
         if (k === 'step') download(name + '.step', r.step, 'model/step')
-        if (k === '3mf') download(name + '.3mf', threemf(r.items) as BlobPart, 'model/3mf')
-        const items = d.label_style === 'top' ? together(r.items) : r.items
-        if (k === 'stl') for (const i of items) download(items.length > 1 ? `${name}-${slug(i.name)}.stl` : name + '.stl', stl(i.mesh) as BlobPart, 'model/stl')
+        if (k === '3mf' || k === 'prusa') download(name + (k === 'prusa' ? '-prusaslicer.3mf' : '.3mf'), threemf(r.items.map(i => ({ ...i, color: shade(d, i.zone ?? 'body') })), slicerOf(k), filled.map(s => s.hex)) as BlobPart, 'model/3mf')
+        if (k === 'stl') for (const i of r.items) download(r.items.length > 1 ? `${name}-${slug(i.name)}.stl` : name + '.stl', stl(i.mesh) as BlobPart, 'model/stl')
       }
       setJob({ checks: r.checks, ok: r.ok, name: up })
     } catch (e) { setJob({ checks: [{ ok: false, text: (e as Error).message }], ok: false, name: up }) }
@@ -143,6 +144,8 @@ export function DesignMode({ core, p, set, view, read, show, menu, setMenu, mess
   const rows = out?.rows ?? (rack && preview?.out.rows.length === rack.sizes.length ? preview.out.rows : [])
   const L = { unit: p.unit, read }
   const setRack = (r: Rack, t?: string) => rack && change({ kind: rack.kind, ...r } as Design, t), setBin = (b: Bin, t?: string) => change({ ...b, kind: 'bin' } as Design, t)
+
+  const named = { ...(kind === 'slant' ? { rim: 'Tips' } : {}), ...(rack ? { text: 'Labels' } : {}) }
 
   // Going back to a kind brings back the bin it was.
   const kept = useRef(new Map<string, Bin>())
@@ -180,7 +183,8 @@ export function DesignMode({ core, p, set, view, read, show, menu, setMenu, mess
 
     <aside className="card right" aria-label="Settings">
       <h2>{rack ? 'Organizer' : 'Outside the bin'}</h2>
-      <div className="scroll">{editing && <div className="sec"><Name p={p} i={editing} set={set} />{bin && <p className="mut sm">Changes here affect only this bin.</p>}</div>}{rack ? <RackOutside key={kind + p.editing} printer={p.printer} placed={!!editing} onRail={rack.sizes.length > 0 && rows.length === rack.sizes.length ? toRail : undefined} kind={rack.kind} value={rack} set={setRack} {...L} /> : bin && <BinOutside whole={!!editing} value={bin} set={setBin} {...L} />}</div>
+      <div className="scroll">{editing && <div className="sec"><Name p={p} i={editing} set={set} />{bin && <p className="mut sm">Changes here affect only this bin.</p>}</div>}{zones.length > 0 && <ColorFields key={'hues' + kind + p.editing} value={d as Bin} zones={zones} usual={d.base.kind === 'grid' ? 4.75 : 3} spools={filled} {...L} called={named}
+        set={(v, t) => change((kind === 'slant' && v.rim_on && !d.rim_on ? { ...v, rim_h: Math.max(v.rim_h, 8) } : v) as unknown as Design, t)} />}{rack ? <RackOutside key={kind + p.editing} printer={p.printer} placed={!!editing} onRail={rack.sizes.length > 0 && rows.length === rack.sizes.length ? toRail : undefined} kind={rack.kind} value={rack} set={setRack} {...L} /> : bin && <BinOutside whole={!!editing} value={bin} set={setBin} {...L} />}</div>
       <section className="checks" aria-label="Checks" aria-live="polite">
         {message && <Line n="warn" t={message} />}
         {full && !editing && <button type="button" className="btn" onClick={() => send('')}>Put it in a new drawer</button>}
@@ -202,7 +206,7 @@ export function DesignMode({ core, p, set, view, read, show, menu, setMenu, mess
       <span className="end" title={solids && exact && 'ms' in exact ? `Exact solids took ${Math.round(exact.ms)} ms` : ''}>{exact && 'error' in exact && exact.out === out ? 'The CAD engine couldn’t build this design' : solids && fresh ? 'Exact CAD solid' : 'Preview'}</span>
     </footer>
 
-    {menu && <Sheet options={[['3mf', '3MF', 'For 3D printing, with colors'], ['step', 'STEP', 'Solid model for CAD'], ['stl', 'STL', 'For any slicer']]} ready={!!out && fresh && !error} run={k => void exportAs(k)} job={job}
-      close={() => setMenu(false)} printer={p.printer} setPrinter={(printer, t) => set(printing(p, printer), t)} {...L} />}
+    {menu && <Sheet options={[['3mf', '3MF', 'Bambu Studio and OrcaSlicer, with colors'], ['prusa', '3MF', 'PrusaSlicer, with colors'], ['step', 'STEP', 'Solid model for CAD'], ['stl', 'STL', 'For any slicer, in one color']]} ready={!!out && fresh && !error} run={k => void exportAs(k)} job={job}
+      close={() => setMenu(false)} printer={p.printer} setPrinter={(printer, t) => set(printing(p, printer), t)} {...L}><SpoolList spools={filled} called={named} /></Sheet>}
   </>
 }

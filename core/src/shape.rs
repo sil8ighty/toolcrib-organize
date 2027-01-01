@@ -1,6 +1,7 @@
 //! Outlines a box can have. Each is a few circles of one size with straight
 //! lines around them, so walls, steps and bevels all come from the same shape.
 
+use crate::colors::mark;
 use crate::recipe::*;
 use crate::text::Text;
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
@@ -357,7 +358,7 @@ impl Face {
     /// Letters cut into it, centred `u` along and `v` up. Around a curve each letter turns with it.
     pub fn engrave(&self, t: &Text, u: f64, v: f64, deep: f64) -> Vec<Node> {
         match self {
-            Face::Flat { .. } => vec![Node::Place { item: Box::new(t.solid(0.0, 0.0, -deep, deep + 1.0)), m: self.frame(u, v) }],
+            Face::Flat { .. } => vec![mark("text", Node::Place { item: Box::new(t.solid(0.0, 0.0, -deep, deep + 1.0)), m: self.frame(u, v) })],
             Face::Round { r, .. } => t
                 .letters()
                 .into_iter()
@@ -365,7 +366,7 @@ impl Face {
                     // Deep enough at the edges, where the curve falls away.
                     let sag = r - (r * r - half * half).max(0.0).sqrt();
                     let item = Node::Prism { axis: Axis::Z, at: -deep - sag * 0.6, h: deep + sag * 0.6 + 1.0, loops };
-                    Node::Place { item: Box::new(item), m: self.frame(u + x, v) }
+                    mark("text", Node::Place { item: Box::new(item), m: self.frame(u + x, v) })
                 })
                 .collect(),
         }

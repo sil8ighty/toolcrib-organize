@@ -24,13 +24,17 @@ export type Node =
 export type Role = 'print' | 'foam' | 'rim' | 'label' | 'divider' | 'lid' | 'card' | 'plate' | 'part'
 /** A turn in degrees about an axis through a point, with a climb, in one stretch of opening. */
 export interface Motion { at: P3; axis: 'x' | 'y' | 'z'; turn: number; rise: number; span: P2 }
-export interface Part { name: string; role: Role; count: number; copies: P3[]; node: Node; color?: string; bed?: number[]; motion?: Motion }
+/** A section that can have its own color. Mirrors ZONES in core/src/colors.rs. */
+export type Zone = 'body' | 'base' | 'rim' | 'lid' | 'text' | 'pattern' | 'drawer' | 'pull' | 'bucket' | 'latch' | 'divider' | 'card' | 'plate' | 'link' | 'hook'
+/** Colors by section. One that isn't here looks like the body. `base_h` is how far up the base's color goes, 0 for the usual. */
+export interface Painted { colors: Partial<Record<Zone, string>>; base_h: number }
+export interface Part { name: string; role: Role; zone: Zone; count: number; copies: P3[]; node: Node; color?: string; bed?: number[]; motion?: Motion }
 export interface Reference { name: string; row: number; node: Node }
 export interface Note { level: 'warn' | 'info'; text: string; rows?: number[] }
 export type Source = 'measured' | 'published' | 'between' | 'held' | 'estimated'
 export interface Cell { v: number; s: Source }
 export interface ResolvedRow { size: string; label: string; nominal: number; dims: Record<string, Cell> }
-export interface Output { parts: Part[]; refs: Reference[]; rows: ResolvedRow[]; size: P3; reach: Rect; top: number; swap: number | null; rim: number | null; notes: Note[]; /** Where others like it go beside it. */ nest?: { at: P3; turn: boolean }[] }
+export interface Output { parts: Part[]; refs: Reference[]; rows: ResolvedRow[]; size: P3; reach: Rect; top: number; swap: number | null; rim: number | null; /** Where the colored base ends. */ base: number | null; /** Sections here that can have a color. */ zones: Zone[]; notes: Note[]; /** Where others like it go beside it. */ nest?: { at: P3; turn: boolean }[] }
 /** Left, front, right, back. */
 export type Rect = [number, number, number, number]
 
@@ -63,7 +67,7 @@ export interface Samples {
 }
 /** A usual tool that stands or hangs, by the shape of its place. */
 export interface Stood { id: string; group: string; name: string; shape: 'round' | 'blade' | 'pliers' | 'hammer' | 'wrench' | 'hex' | 'rect'; dims: number[] }
-export interface Bin extends Rim, Hang {
+export interface Bin extends Rim, Painted, Hang {
   base: Base; nx: number; ny: number; width: number; depth: number; units: number; custom_height: boolean; height: number
   wall: number; floor: number; corner: number; fillet: number; lip: 'stack' | 'none'
   cols: number[]; rows: number[]; divider: number; /** Round cups, with their labels in the bottoms. */ cups: boolean;
@@ -84,7 +88,7 @@ export interface Bin extends Rim, Hang {
 export type EdgeStyle = 'sharp' | 'chamfer' | 'round'
 /** 'top' is raised in a second color, 'inlay' is flush in a second color. */
 export type Label = 'raised' | 'top' | 'inlay' | 'engraved' | 'none'
-export interface Drawer {
+export interface Drawer extends Painted {
   width: number; depth: number; height: number; corner: number; gap: number; above: number
   grid: boolean; style: 'open' | 'floor' | 'magnets'; pitch: number; half: boolean; cols: number; rows: number
   align_x: 'left' | 'center' | 'right'; align_y: 'front' | 'center' | 'back'; fill: boolean
@@ -116,7 +120,7 @@ export interface Plan {
 }
 export interface Pin { v: number; published?: boolean }
 export interface Row { size: string; label?: string | null; pins: Record<string, Pin>; /** How many of them. */ qty?: number; /** The usual hand tool it is like. */ form?: string }
-export interface Rack extends Rim, Hang {
+export interface Rack extends Rim, Painted, Hang {
   base: Base; system: 'mm' | 'in'; sizes: Row[]; lines: number; small_first: boolean
   fit: number; gap: number; seat: number; step: number; hex: 'up' | 'down'; points: number; drive: number
   hold_magnet: boolean; label_style: Label; label_size: number; font: string; label_turn: 'auto' | 'across' | 'along'
@@ -149,7 +153,7 @@ export interface Case extends Dressed, Glue { width: number; depth: number; base
 export interface Chest extends Pick<Dressed, 'texture' | 'font' | 'text_size'>, Hang, Glue { nx: number; ny: number; drawers: number; tall: number; wall: number; cols: number; rows: number; feet: boolean; lip: boolean; labels: string[] }
 export type Shape = 'canister' | 'tipout' | 'case' | 'chest'
 /** A box that closes. It keeps the sizes of every shape. */
-export interface Boxed { shape: Shape; canister: Canister; tipout: TipOut; case: Case; chest: Chest }
+export interface Boxed extends Painted { shape: Shape; canister: Canister; tipout: TipOut; case: Case; chest: Chest }
 export type Cutter = 'mill' | 'ball' | 'chamfer' | 'drill' | 'spot' | 'reamer' | 'tap'
 export type Design = ({ kind: 'bin' } & Bin) | ({ kind: 'socket' | 'wrench' | 'collet' | 'cutter' | 'hand' | 'slant' | 'rail' | 'steps' } & Rack)
 
@@ -160,7 +164,7 @@ export interface ToolSet {
 }
 
 export interface MeshData { positions: Float32Array; normals: Float32Array; indices: Uint32Array }
-export interface Shown { name: string; role: Role | 'tool' | 'plate'; count: number; copies?: P3[]; row?: number; mesh: MeshData; edges?: Float32Array; volume: number; color?: string; bed?: number[]; motion?: Motion }
+export interface Shown { name: string; role: Role | 'tool' | 'plate'; zone?: Zone; count: number; copies?: P3[]; row?: number; mesh: MeshData; edges?: Float32Array; volume: number; color?: string; bed?: number[]; motion?: Motion }
 
 // Mirrors core/src/foam.rs, photo.rs and trace.rs.
 /** Closed outline: x, y and the bulge of the piece that follows. 0 is a line, 1 a half circle to the left. */

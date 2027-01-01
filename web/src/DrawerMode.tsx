@@ -1,17 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { packDrawer, slug, tooBig, type DrawerKind, type Used } from './engine/pack.ts'
-import type { Bin, Design, Drawer, Output, P2, Part, Rect, Reference, Shown } from './engine/types.ts'
+import { ColorFields, Schemes, SpoolList, Swatches } from './Colors.tsx'
+import { dressed, hue, keyOf, painter, plain, shade, spools, tint, wears } from './colors.ts'
+import { packDrawer, slug, spoolsOf, tooBig, type DrawerKind, type Used } from './engine/pack.ts'
+import type { Bin, Design, Drawer, P2, Part, Rect, Reference, Shown } from './engine/types.ts'
 import { mesher } from './engine/workers.ts'
 import { Check, Count, Entry, Folds, Icon, Length, Pick, Section } from './fields.tsx'
 import { BinHeight, BinInside, BinOutside, MagnetSize } from './panels.tsx'
 import { download, Line, Name, Sheet, type Job, type Mode } from './shared.tsx'
-import { add, printing, alter, block, blocks, called, closeGaps, design, dropShelf, footed, lifted, made, matrix, newId, newShelf, openShelf, outline, plainRim, pullRack, redraw, regrid, reshape, resize, shelves, sized, spin, spread, taller, type Altered, type DesignKind, type Placed, type Project } from './state.ts'
+import { add, printing, alter, block, blocks, called, closeGaps, design, dropShelf, footed, lifted, made, matrix, newId, newShelf, openShelf, outline, pullRack, redraw, regrid, reshape, resize, shelves, sized, spin, spread, taller, type Altered, type DesignKind, type Placed, type Project } from './state.ts'
 import type { Ghost, Sides, Stood } from './viewport.ts'
 
 /** Meshes by design, kept while the app is open. */
 const meshes = new Map<string, { shown: Shown[]; clash: number }>()
 /** Which of a selected bin's settings are open. They stay that way from bin to bin. */
-const folds = new Map([['Size', true], ['Compartments', true]])
+const folds = new Map([['Size', true], ['Colors', true], ['Compartments', true]])
 /** Smallest side a drawn bin may have. */
 const LEAST = 19.9
 const kindName: Record<DesignKind, string> = { bin: 'Bin', socket: 'Sockets', wrench: 'Wrenches', collet: 'Collets', cutter: 'Cutters', hand: 'Hand tools', slant: 'Slanted rack', rail: 'Tool rail', steps: 'Stepped stand' }
@@ -22,7 +24,7 @@ export function DrawerMode({ core, p, set, view, read, show, menu, setMenu, mess
   const [about, setAbout] = useState<P2>([100, 100]), [pen, setPen] = useState(false), [link, setLink] = useState(true)
   const [job, setJob] = useState<Job>(null), [, bump] = useState(0)
 
-  const drawers = shelves(p), here = drawers.find(s => s.id === p.at)!, [every, setEvery] = useState(false)
+  const drawers = shelves(p), here = drawers.find(s => s.id === p.at)!, [every, setEvery] = useState(false), [plateHue, setPlateHue] = useState(false)
   useEffect(() => { land.current = null }, [land])
 
   const spots = useMemo(() => blocks(core, p), [core, items, p.unit]) // eslint-disable-line
@@ -37,7 +39,7 @@ export function DrawerMode({ core, p, set, view, read, show, menu, setMenu, mess
   const jobs = useMemo(() => {
     const all = new Map<string, { parts: Part[]; refs: Reference[] }>()
     plates?.pieces.forEach((x, i) => all.set(plateKeys[i], { parts: x.parts, refs: [] }))
-    for (const i of items) { const o = made(core, i.design); if (typeof o !== 'string') all.set(JSON.stringify(i.design), o) }
+    for (const i of items) { const o = made(core, i.design); if (typeof o !== 'string') all.set(keyOf(i.design), o) }
     return all
   }, [core, items, plates, plateKeys])
   useEffect(() => {
@@ -63,13 +65,13 @@ export function DrawerMode({ core, p, set, view, read, show, menu, setMenu, mess
   const pose = (i: Placed, x = i.x, y = i.y) => { const b = spots.find(s => s.id === i.id)!; return { x, y, turn: i.turn, w: b.w, d: b.d, z: plan && b.grid && plan.plate ? plan.floor : 0 } }
   const draw = () => {
     if (!view || !plan || !plates) return
-    if (plateKeys.every(k => meshes.has(k))) lastPlates.current = plates.pieces.flatMap((x, i) => x.at.map(a => ({ shown: meshes.get(plateKeys[i])!.shown, pose: { ...a, z: 0, w: x.size[0], d: x.size[1] } })))
+    if (plateKeys.every(k => meshes.has(k))) lastPlates.current = plates.pieces.flatMap((x, i) => x.at.map(a => ({ shown: meshes.get(plateKeys[i])!.shown, pose: { ...a, z: 0, w: x.size[0], d: x.size[1] }, paint: painter(drawer) })))
     const stood = items.flatMap(i => {
-      const m = meshes.get(JSON.stringify(i.design)), b = spots.find(s => s.id === i.id), old = last.current.get(i.id)
+      const m = meshes.get(keyOf(i.design)), b = spots.find(s => s.id === i.id), old = last.current.get(i.id)
       if (!b) return []
       if (m) last.current.set(i.id, { shown: m.shown, w: b.w, d: b.d })
       // While a change is being built, the bin keeps its last shape if that still fits its place.
-      return [{ id: i.id, shown: m?.shown ?? (old && Math.abs(old.w - b.w) + Math.abs(old.d - b.d) < 0.01 ? old.shown : []), pose: pose(i), h: b.top }]
+      return [{ id: i.id, shown: m?.shown ?? (old && Math.abs(old.w - b.w) + Math.abs(old.d - b.d) < 0.01 ? old.shown : []), pose: pose(i), h: b.top, paint: painter(i.design) }]
     })
     view.drawer([drawer.width, drawer.depth, drawer.height], [...lastPlates.current, ...stood])
     if (!framed.current) { framed.current = true; view.look('iso') }
@@ -117,7 +119,7 @@ export function DrawerMode({ core, p, set, view, read, show, menu, setMenu, mess
     view.onDrag = (id, dx, dy) => {
       const i = items.find(i => i.id === id), b = spots.find(b => b.id === id)
       if (!i || !b) return null
-      const { moved, next, ok } = shift(id, steady(dx, dy), steady(dy, dx)), r = moved[0].at, n = next.find(o => o.id === id)!, same = JSON.stringify(n.design) === JSON.stringify(i.design)
+      const { moved, next, ok } = shift(id, steady(dx, dy), steady(dy, dx)), r = moved[0].at, n = next.find(o => o.id === id)!, same = JSON.stringify(n.design) === keyOf(i.design)
       const ghosts = moved.map((m, k): Ghost => { const o = spots.find(s => s.id === m.id)!; return { id: m.id, rect: m.at, z: pose(items.find(i => i.id === m.id)!).z, h: o.top, ok, real: !k && same, text: k || same ? undefined : sizeText(r) } })
       return { pose: same ? pose(i, r[0], r[1]) : null, ok, ghosts }
     }
@@ -275,10 +277,10 @@ export function DrawerMode({ core, p, set, view, read, show, menu, setMenu, mess
   // Checks that need the finished shapes.
   const big = useMemo(() => {
     const seen = new Map<string, string>()
-    for (const i of items) { const k = JSON.stringify(i.design), m = meshes.get(k); if (m && !seen.has(k)) for (const t of tooBig(m.shown.map(s => s.role === 'print' ? { ...s, name: i.name || called(i.design, p.unit) } : s), p.printer, i.design.kind === 'bin' && i.design.lid === 'flat', v => `${show(v)} ${p.unit}`)) seen.set(k, t) }
+    for (const i of items) { const k = keyOf(i.design), m = meshes.get(k); if (m && !seen.has(k)) for (const t of tooBig(m.shown.map(s => s.role === 'print' ? { ...s, name: i.name || called(i.design, p.unit) } : s), p.printer, i.design.kind === 'bin' && i.design.lid === 'flat', v => `${show(v)} ${p.unit}`)) seen.set(k, t) }
     return [...new Set(seen.values())]
   }, [items, loaded, p.printer, p.unit]) // eslint-disable-line
-  const broken = items.flatMap(i => { const o = made(core, i.design), m = meshes.get(JSON.stringify(i.design)), n = i.name || called(i.design, p.unit); return typeof o === 'string' ? [{ id: i.id, t: `${n}: ${o}` }] : m?.clash ? [{ id: i.id, t: `Some tools don’t fit in ${n}. Edit it to see which` }] : m && !m.shown.length ? [{ id: i.id, t: `${n} could not be drawn` }] : [] })
+  const broken = items.flatMap(i => { const o = made(core, i.design), m = meshes.get(keyOf(i.design)), n = i.name || called(i.design, p.unit); return typeof o === 'string' ? [{ id: i.id, t: `${n}: ${o}` }] : m?.clash ? [{ id: i.id, t: `Some tools don’t fit in ${n}. Edit it to see which` }] : m && !m.shown.length ? [{ id: i.id, t: `${n} could not be drawn` }] : [] })
   const lame = new Set(plan?.plate ? plan.troubles.filter(t => /flat bottom|is made for/.test(t.text)).map(t => t.id) : [])
   const troubles = [...broken, ...plan?.troubles.map(t => ({ id: t.id, t: t.text })) ?? []]
   const told = troubles.filter((t, i) => troubles.findIndex(o => o.t === t.t) === i)
@@ -286,17 +288,17 @@ export function DrawerMode({ core, p, set, view, read, show, menu, setMenu, mess
   /** Every different design in a drawer, and where each copy goes. */
   const used = (q: Project, one: boolean, drawer?: string): Used[] => {
     const all = new Map<string, Used>(), plates = core.plates(q.drawer, bed), spots = blocks(core, q), plan = core.plan(q.drawer, spots)
-    plates.pieces.forEach((x, i) => all.set('plate' + i, { drawer, name: plates.pieces.length > 1 ? `Baseplate ${String.fromCharCode(65 + i % 26)}` : 'Baseplate', parts: x.parts, size: x.size, flipLid: false, at: x.at.map(a => matrix(a.x, a.y, 0, a.turn, x.size[0], x.size[1])) }))
+    plates.pieces.forEach((x, i) => all.set('plate' + i, { drawer, name: plates.pieces.length > 1 ? `Baseplate ${String.fromCharCode(65 + i % 26)}` : 'Baseplate', parts: x.parts, size: x.size, flipLid: false, paint: painter(q.drawer), at: x.at.map(a => matrix(a.x, a.y, 0, a.turn, x.size[0], x.size[1])) }))
     for (const i of q.items) {
-      const o = made(core, i.design), k = JSON.stringify(i.design), b = spots.find(s => s.id === i.id), name = i.name || called(i.design, p.unit)
+      const shown = one ? plain(i.design) : i.design, o = made(core, shown), k = JSON.stringify(shown), b = spots.find(s => s.id === i.id), name = i.name || called(i.design, p.unit)
       if (typeof o === 'string' || !b) throw new Error(`${drawer ? drawer + ', ' : ''}${name}: ${o}`)
       const m = matrix(i.x, i.y, b.grid && plan.plate ? plan.floor : 0, i.turn, b.w, b.d), u = all.get(k)
-      if (u) u.at.push(m); else all.set(k, { drawer, name, parts: one && o.rim !== null ? (made(core, plainRim(i.design)) as Output).parts : o.parts, size: o.size, swap: o.swap, ...(o.rim !== null ? { rim: { at: o.rim, color: i.design.rim_color } } : {}), join: i.design.label_style === 'top', flipLid: i.design.kind === 'bin' && i.design.lid === 'flat', at: [m] })
+      if (u) u.at.push(m); else all.set(k, { drawer, name, parts: o.parts, size: o.size, swap: o.swap, rim: o.rim, base: o.base, paint: painter(i.design), flipLid: i.design.kind === 'bin' && i.design.lid === 'flat', at: [m] })
     }
     return [...all.values()]
   }
   const run = async (k: DrawerKind) => {
-    const name = { '3mf': '3MF folder', stl: 'STL folder', step: 'STEP' }[k]
+    const name = { '3mf': '3MF folder', prusa: '3MF folder', stl: 'STL folder', step: 'STEP' }[k]
     setJob({ busy: 'Starting' })
     try {
       const all = every && k !== 'step' && drawers.length > 1, one = k === 'stl'
@@ -312,6 +314,18 @@ export function DrawerMode({ core, p, set, view, read, show, menu, setMenu, mess
   const setPrinter = (printer: Project['printer'], t: string) => set(printing(p, printer), t)
 
   const bin = at?.design.kind === 'bin' ? at.design : null
+  const shape = at && made(core, at.design)
+  const hues = at && shape && typeof shape !== 'string' && <ColorFields key={'hues' + at.id} value={at.design} zones={shape.zones} usual={at.design.base.kind === 'grid' ? 4.75 : 3} {...L} spools={spools(shape.parts.map(q => ({ zone: q.zone, color: shade(at.design, q.zone) })))}
+    set={(v, t) => set({ ...p, items: items.map(i => i.id === at.id ? { ...i, design: v } : i) }, t && at.id + t)} />
+  // One look for the whole drawer.
+  const sections = (d: Design) => { const o = made(core, d); return typeof o === 'string' ? [] : o.zones }, plated = drawer.grid
+  const everything = <Section title="Colors" open sum="For everything here">
+    <Schemes bare={!hue(drawer, 'body') && items.every(i => sections(i.design).every(z => !hue(i.design, z)))} on={q => (!plated || wears(drawer, q, ['body'])) && (plated || items.length > 0) && items.every(i => wears(i.design, q, sections(i.design)))}
+      pick={q => set({ ...p, drawer: dressed(drawer, q, []), items: items.map(i => ({ ...i, design: dressed(i.design, q, sections(i.design)) })) })} clear={() => set({ ...p, drawer: plain(drawer), items: items.map(i => ({ ...i, design: plain(i.design) })) })} />
+    {plated && <div className="hues"><Swatches root label="Baseplate" value={hue(drawer, 'body')} open={plateHue} toggle={() => setPlateHue(!plateHue)} set={(hex, t) => set({ ...p, drawer: tint(drawer, 'body', hex) }, t && 'plate.hue')} /></div>}
+    <p className="mut sm">A scheme colors everything in this drawer. Select one organizer to change its own colors.</p>
+  </Section>
+  const filled = () => { try { const all = every && drawers.length > 1; return spoolsOf(all ? drawers.flatMap(q => used(openShelf(p, q.id), false, q.name)) : used(p, false)) } catch { return [] } }
   const where = at && spot && <>
     {drawers.length > 1 && <Pick label="Drawer" value={p.at} set={id => send(at, id)} options={drawers.map(s => [s.id, s.name])} hint="Moves it to another drawer" />}
     <Length label="From left" mm={spot.x} {...L} max={3000} set={v => seat ? go(at.id, v - spot.x, 0) : move(at.id, v, spot.y)} />
@@ -372,6 +386,7 @@ export function DrawerMode({ core, p, set, view, read, show, menu, setMenu, mess
             {([0, 1] as const).map(k => <Length key={k} label={k ? 'Depth' : 'Width'} mm={+(outline(spot)[k + 2] - outline(spot)[k]).toFixed(3)} {...L} set={v => rackSize(k, v)} min={15} max={1000} hint="The rows rearrange to fit" />)}
             <p className="f"><span>Height with tools</span><span className="num end">{show(spot.top)}</span></p></>}
         </div>}
+        {at && !bin && hues}
         {bin && <Folds value={folds}>
           {spot && <Section title="Size" sum={[...[0, 1].map(k => outline(spot)[k + 2] - outline(spot)[k]), spot.top].map(show).join(' × ')}>
             {seat ? ([0, 1] as const).map(k => <Count key={k} label={k ? 'Depth, cells' : 'Width, cells'} value={seat.cells[k]} set={n => exact(k, n * spot.pitch - spot.clearance, true)} min={spot.half ? 0.5 : 1} max={20} step={spot.half ? 0.5 : 1} />)
@@ -381,6 +396,7 @@ export function DrawerMode({ core, p, set, view, read, show, menu, setMenu, mess
           </Section>}
           {spot && <Section title="Place" sum={`${show(spot.x)}, ${show(spot.y)}`}>{where}</Section>}
           {at!.turn > 0 && <p className="sec mut sm">This bin is turned {at!.turn * 90}°. Front, back, left and right below are its own sides, before turning.</p>}
+          {hues}
           <BinInside value={bin} set={tune} {...L} />
           <BinOutside sized value={bin} set={tune} {...L} />
         </Folds>}
@@ -388,6 +404,7 @@ export function DrawerMode({ core, p, set, view, read, show, menu, setMenu, mess
           <label className="f"><span>Name</span><span className="in"><Entry text label="Drawer name" value={here.name} parse={t => t.trim() && t.length <= 60} onDone={t => set({ ...p, drawers: drawers.map(s => s.id === p.at ? { ...s, name: t.trim() } : s) })} /></span></label>
           <div className="adds"><button type="button" className="btn" title="Start another drawer with a copy of everything in this one" onClick={() => set(newShelf(p, true))}>Copy drawer</button><button type="button" className="btn" disabled={drawers.length < 2} title={drawers.length < 2 ? 'A project keeps at least one drawer' : 'Undo brings it back'} onClick={() => set(dropShelf(p))}>Delete drawer</button></div>
         </div>}
+        {!at && everything}
         {!at && <><Section title="Inside the drawer" open sum={`${show(drawer.width)} × ${show(drawer.depth)}`}>
           <Length label="Width" mm={drawer.width} {...L} set={s('width')} min={50} max={3000} />
           <Length label="Depth" mm={drawer.depth} {...L} set={s('depth')} min={50} max={3000} />
@@ -436,9 +453,10 @@ export function DrawerMode({ core, p, set, view, read, show, menu, setMenu, mess
       <span className="end">{ready ? '' : `Drawing ${loaded} of ${jobs.size}`}</span>
     </footer>
 
-    {menu && <Sheet options={[['3mf', '3MF', 'Folder for 3D printing, with a parts list'], ['stl', 'STL', 'Folder for any slicer, with a parts list'], ['step', 'STEP', 'The open drawer in one CAD file']]} ready={ready && !broken.length && jobs.size > 0} run={k => void run(k)} job={job}
+    {menu && <Sheet options={[['3mf', '3MF', 'Folder for Bambu Studio and OrcaSlicer, with colors'], ['prusa', '3MF', 'Folder for PrusaSlicer, with colors'], ['stl', 'STL', 'Folder for any slicer, in one color'], ['step', 'STEP', 'The open drawer in one CAD file']]} ready={ready && !broken.length && jobs.size > 0} run={k => void run(k)} job={job}
       close={() => setMenu(false)} printer={p.printer} setPrinter={setPrinter} {...L}>
       {drawers.length > 1 && <Check label={`All ${drawers.length} drawers, in folders`} on={every} set={setEvery} hint="For 3MF and STL. STEP holds the open drawer" />}
+      <SpoolList spools={filled()} />
     </Sheet>}
   </>
 

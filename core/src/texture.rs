@@ -1,6 +1,7 @@
 //! Patterns pressed into outside walls. The wall keeps its outside size: what
 //! stands out is the wall itself, and the ground between is cut away.
 
+use crate::colors::mark;
 use crate::recipe::*;
 use crate::shape::{Face, Path, Shape};
 use crate::units::both;
@@ -325,7 +326,7 @@ impl Texture {
             return vec![];
         }
         let s = self.spacing(|s| good.iter().map(|p| self.count(p, s)).sum(), notes);
-        good.iter().flat_map(|p| self.patch(p, s, deep)).collect()
+        good.iter().flat_map(|p| self.patch(p, s, deep)).map(|n| mark("pattern", n)).collect()
     }
 
     /// How deep the pattern goes in walls this thick, or nothing when they are too thin.
@@ -870,7 +871,7 @@ pub fn wrap(looks: [&Texture; 2], w: &Wrap, top: Option<Patch>, h: f64, walls: P
         let s = base.spacing(|s| w.count(base, s, split - lo).max(w.count(base, s, hi - split) + more(base, s)), notes);
         let mut above = w.part(base, s, deep, [split, hi], [split - PAST, hi]);
         above.extend(over(w, base, s, deep));
-        return [w.part(base, s, deep, [lo, split], [lo, split + PAST]), above];
+        return [w.part(base, s, deep, [lo, split], [lo, split + PAST]), above].map(pattern);
     }
     let mut own = |t: &Texture, z: P2, wall: f64, name: &str, count: &dyn Fn(f64) -> f64| {
         let mut said = vec![];
@@ -884,7 +885,11 @@ pub fn wrap(looks: [&Texture; 2], w: &Wrap, top: Option<Patch>, h: f64, walls: P
         all.extend(over(&w, lid, s, deep));
         all
     });
-    [below, above]
+    [below, above].map(pattern)
+}
+
+fn pattern(all: Vec<Node>) -> Vec<Node> {
+    all.into_iter().map(|n| mark("pattern", n)).collect()
 }
 
 /// One piece around a curve or over a joint, as blocks that face straight out.

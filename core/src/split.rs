@@ -262,6 +262,7 @@ pub fn links(at: &[P2], h: f64) -> Option<Part> {
         count: at.len(),
         copies: at[1..].iter().map(|p| [p[0] - x, p[1] - y, 0.0]).collect(),
         node: prism(Axis::Z, 0.0, h, Loop::poly(&shape)),
+        zone: "",
         color: None,
         bed: None,
         motion: None,

@@ -57,6 +57,7 @@ impl Rim {
                 count: 1,
                 copies: vec![],
                 node: half(z, top + 100.0, &body),
+                zone: "rim",
                 color: Some(self.rim_color.clone()),
                 bed: None,
                 motion: None,

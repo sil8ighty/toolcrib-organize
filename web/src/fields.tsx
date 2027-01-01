@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useId, useState, type ReactNode } from 'react'
+import { filaments } from './colors.ts'
 import { icons } from './icons.ts'
 import { fmt, type Unit } from './state.ts'
 
@@ -50,7 +51,6 @@ export const Check = (p: { label: string; on: boolean; set: (on: boolean) => voi
   <label className="chk" title={p.hint}><input type="checkbox" checked={p.on} onChange={e => p.set(e.target.checked)} />{p.label}</label>
 
 /** Common filament colors, plus any other. */
-const filaments = [['#e8702a', 'Orange'], ['#c8362c', 'Red'], ['#f2c230', 'Yellow'], ['#3f9142', 'Green'], ['#2f6fb5', 'Blue'], ['#7a4fa3', 'Purple'], ['#f2f2f0', 'White'], ['#1f2123', 'Black']] as const
 export function Color(p: { label: string; value: string; set: (hex: string) => void }) {
   const now = p.value.toLowerCase(), own = !filaments.some(f => f[0] === now)
   return <div className="f col"><span>{p.label}</span><span className="dots" role="group" aria-label={p.label}>

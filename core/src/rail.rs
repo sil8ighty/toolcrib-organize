@@ -1,6 +1,7 @@
 //! A shelf on the wall that tools hang from: screwdrivers and pliers drop into
 //! holes, and hammers and wrenches slide into slots from the front.
 
+use crate::colors::mark;
 use crate::hand::disc;
 use crate::recipe::*;
 use crate::split::{self, PAD};
@@ -299,13 +300,13 @@ impl Rack {
                             m: [1.0, 0.0, 0.0, lx, 0.0, 0.0, -1.0, -d / 2.0, 0.0, 1.0, 0.0, z],
                         };
                         match self.label_style.as_str() {
-                            "engraved" => down.push(on(-RAISE, 1.1)),
+                            "engraved" => down.push(mark("text", on(-RAISE, 1.1))),
                             "inlay" => {
                                 down.push(on(-RAISE, 1.1));
                                 up.push(on(-RAISE, RAISE));
                             }
                             "top" => up.push(on(0.0, RAISE)),
-                            _ => up.push(on(-0.3, RAISE + 0.3)),
+                            _ => up.push(mark("text", on(-0.3, RAISE + 0.3))),
                         }
                     }
                 }
@@ -321,6 +322,7 @@ impl Rack {
                 count: 1,
                 copies: vec![],
                 node: if piece.x == 0.0 { node } else { node.across(piece.x) },
+                zone: "",
                 color: None,
                 bed: None,
                 motion: None,

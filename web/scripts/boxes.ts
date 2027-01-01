@@ -19,7 +19,7 @@ const moved = (s: Manifold, m: Motion, by: number): Manifold => {
 for (let seed = first; performance.now() - t0 < limit; seed++) {
   const r = dice(seed + 9e5), num = (a: number, b: number) => +(a + r() * (b - a)).toFixed(2), some = <T,>(l: T[]) => l[Math.floor(r() * l.length)], text = () => some(['', 'M4', 'DRILL BITS', '1/4-20 x 3/4', 'Q & A'])
   const shape = only ?? some<Shape>(['canister', 'tipout', 'case', 'chest']), b: Boxed = {
-    shape,
+    shape, colors: {}, base_h: 0,
     canister: { ...fresh.canister, across: num(30, 250), height: num(30, 250), wall: num(1.2, 4), floor: num(1, 4), lid: r() < 0.6 ? 0 : num(8, 50), pitch: num(2.5, 6), fit: num(0.15, 0.6), gasket: r() < 0.5 ? 0 : num(0.5, 3), grip: r() < 0.7, text: text(), text_size: num(4, 20) },
     tipout: { ...fresh.tipout, width: num(50, 250), depth: num(45, 200), height: num(45, 220), wall: num(1.2, 3), tip: num(15, 60), cells: 1 + Math.floor(r() * 3), join: r() < 0.6, mount: r() < 0.5, text: text(), text_size: num(4, 20) },
     case: { ...fresh.case, width: num(34, 280), depth: num(40, 220), base: num(10, 90), lid: num(5, 50), wall: num(2.4, 5), floor: num(1.2, 3), corner: num(1, 25), cols: 1 + Math.floor(r() * 4), rows: 1 + Math.floor(r() * 3), screw: some([20, 25, 30, 40]), snap: num(0, 0.6), text: text(), text_size: num(4, 20) },

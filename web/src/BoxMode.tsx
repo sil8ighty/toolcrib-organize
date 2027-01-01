@@ -1,13 +1,15 @@
 import { useContext, useEffect, useMemo, useState } from 'react'
 import { useBuild } from './build.ts'
+import { ColorFields, SpoolList } from './Colors.tsx'
+import { painter, plain, shade, spools } from './colors.ts'
 import { stl, threemf } from './engine/files.ts'
-import { prepare, slug, tooBig } from './engine/pack.ts'
-import type { Boxed, OutlineKind, Output, Rect, Shape, Texture } from './engine/types.ts'
+import { prepare, slicerOf, slug, tooBig, type DrawerKind } from './engine/pack.ts'
+import type { Boxed, OutlineKind, Output, Rect, Shape, Texture, Zone } from './engine/types.ts'
 import { Check, Count, Entry, Icon, Length, Section } from './fields.tsx'
 import { FontPick, Looks, OutlinePick, TexturePick } from './looks.tsx'
 import { download, Line, Sheet, type Job, type Mode } from './shared.tsx'
 import { MagnetFields, WallFields } from './panels.tsx'
-import { printing } from './state.ts'
+import { made, printing } from './state.ts'
 import { ALONE, type Ghost, type Sides } from './viewport.ts'
 
 export const shapes: [Shape, string][] = [['canister', 'Canister'], ['tipout', 'Tip-out bin'], ['case', 'Hinged case'], ['chest', 'Drawer unit']]
@@ -27,6 +29,9 @@ const sizes: Record<Shape, [string, number, number][]> = {
   chest: [['nx', 1, 9], ['ny', 1, 9], ['tall', 12, 150]],
 }
 
+/** What their sections are called, where the usual names don't suit. */
+const called: Record<Shape, Partial<Record<Zone, string>>> = { case: { body: 'Base' }, tipout: { body: 'Housing', base: 'Bottom' }, chest: { body: 'Housing', base: 'Bottom' }, canister: {} }
+
 /** Shapes each one can have. A tip-out bin is shaped as seen from the front, the others from above. */
 const kinds: Record<Shape, OutlineKind[]> = {
   canister: ['round', 'hexagon', 'octagon', 'rect', 'oval', 'half', 'triangle'],
@@ -41,16 +46,17 @@ export function BoxMode({ core, p, set, view, read, show, menu, setMenu, message
   const [job, setJob] = useState<Job>(null), [open, setOpen] = useState(0), [near, setNear] = useState(false), [side, setSide] = useState<'lid' | 'base'>('lid'), { outlines } = useContext(Looks)
   const put = (next: Partial<Boxed>, tag = '') => { setMessage(''); set({ ...p, box: { ...b, ...next } }, tag) }
   const part = <K extends Shape>(k: K) => <F extends keyof Boxed[K]>(f: F) => (v: Boxed[K][F]) => put({ [k]: { ...b[k], [f]: v } }, `${k}.${String(f)}`)
-  const make = (d: Boxed): Output | string => { try { return core.build({ kind: 'box', ...d }) } catch (e) { return (e as Error).message } }
+  const make = (d: Boxed): Output | string => made(core, { kind: 'box', ...d })
   const built = useMemo(() => make(b), [core, b]) // eslint-disable-line
   const out = typeof built === 'string' ? null : built, { preview, exact, error, solids } = useBuild(out, !!job)
+  const known = out ?? preview?.out, filled = known ? spools(known.parts.map(q => ({ zone: q.zone, color: shade(b, q.zone) }))) : [], hues = JSON.stringify(b.colors)
 
   useEffect(() => { setJob(null); setOpen(0) }, [shape])
   useEffect(() => { if (menu) setJob(null) }, [menu])
 
   const size = out?.size ?? preview?.out.size ?? [0, 0, 0], reach = out?.reach ?? preview?.out.reach ?? [0, 0, 0, 0], grab = open === 0 && !!out
   const frame = () => view?.grips(grab ? reach : null, size[2], true)
-  useEffect(() => { if (view && preview) { view.show(solids ?? preview.shown, preview.out.size, false, near ? preview.out.nest : []); view.open(open); frame() } }, [view, preview, solids, near]) // eslint-disable-line
+  useEffect(() => { if (view && preview) { view.show(solids ?? preview.shown, preview.out.size, false, near ? preview.out.nest : [], painter(b)); view.open(open); frame() } }, [view, preview, solids, near, hues]) // eslint-disable-line
   useEffect(() => { view?.open(open); frame() }, [view, open]) // eslint-disable-line
   // Seen from the side it opens on, once the new shape is there.
   const seen = preview?.out.parts.map(q => q.name).join()
@@ -107,15 +113,15 @@ export function BoxMode({ core, p, set, view, read, show, menu, setMenu, message
   const big = useMemo(() => preview ? tooBig(preview.shown, p.printer, false, v => `${show(v)} ${p.unit}`) : [], [preview, p.printer, p.unit]) // eslint-disable-line
 
   const fresh = !!out && preview?.out === out
-  const exportAs = async (k: '3mf' | 'step' | 'stl') => {
+  const exportAs = async (k: DrawerKind) => {
     if (!out || !fresh) return
     setJob({ busy: 'Building and checking' })
-    const name = `toolcrib-${slug(shapes.find(s => s[0] === shape)![1])}-${size.map(v => Math.round(v)).join('x')}`, up = k.toUpperCase()
+    const name = `toolcrib-${slug(shapes.find(s => s[0] === shape)![1])}-${size.map(v => Math.round(v)).join('x')}`, up = k === 'prusa' ? '3MF' : k.toUpperCase()
     try {
-      const r = await prepare(out.parts, false)
+      const r = await prepare(k === 'stl' ? (make(plain(b)) as Output).parts : out.parts, false)
       if (r.ok) {
         if (k === 'step') download(name + '.step', r.step, 'model/step')
-        if (k === '3mf') download(name + '.3mf', threemf(r.items) as BlobPart, 'model/3mf')
+        if (k === '3mf' || k === 'prusa') download(name + (k === 'prusa' ? '-prusaslicer.3mf' : '.3mf'), threemf(r.items.map(i => ({ ...i, color: shade(b, i.zone ?? 'body') })), slicerOf(k), filled.map(s => s.hex)) as BlobPart, 'model/3mf')
         if (k === 'stl') for (const i of r.items) download(`${name}-${slug(i.name)}${i.count > 1 ? `-print-${i.count}` : ''}.stl`, stl(i.mesh) as BlobPart, 'model/stl')
       }
       setJob({ checks: r.checks, ok: r.ok, name: up })
@@ -233,6 +239,7 @@ export function BoxMode({ core, p, set, view, read, show, menu, setMenu, message
     <aside className="card right" aria-label="Settings">
       <h2>Details</h2>
       <div className="scroll">
+        {known && <ColorFields key={'hues' + shape} value={b} zones={known.zones} usual={shape === 'chest' && u.feet && u.hang === 'none' ? 4.75 : 3} spools={filled} {...L} called={called[shape]} set={(v, t) => put({ colors: v.colors, base_h: v.base_h }, t)} />}
         {surface}
         {shape !== 'chest' && words}
         {shape === 'canister' && <>
@@ -282,7 +289,7 @@ export function BoxMode({ core, p, set, view, read, show, menu, setMenu, message
       <span className="end">{exact && 'error' in exact && exact.out === out ? 'The CAD engine couldn’t build this design' : solids && fresh ? 'Exact CAD solid' : 'Preview'}</span>
     </footer>
 
-    {menu && <Sheet options={[['3mf', '3MF', 'For 3D printing, every part laid flat'], ['step', 'STEP', 'Solid model for CAD'], ['stl', 'STL', 'One file for each part']]} ready={fresh && !error} run={k => void exportAs(k)} job={job}
-      close={() => setMenu(false)} printer={p.printer} setPrinter={(printer, t) => set(printing(p, printer), t)} {...L} />}
+    {menu && <Sheet options={[['3mf', '3MF', 'Bambu Studio and OrcaSlicer, with colors'], ['prusa', '3MF', 'PrusaSlicer, with colors'], ['step', 'STEP', 'Solid model for CAD'], ['stl', 'STL', 'One file for each part, in one color']]} ready={fresh && !error} run={k => void exportAs(k)} job={job}
+      close={() => setMenu(false)} printer={p.printer} setPrinter={(printer, t) => set(printing(p, printer), t)} {...L}><SpoolList spools={filled} called={called[shape]} /></Sheet>}
   </>
 }
